@@ -82,7 +82,9 @@ runs:
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         ACTOR: ${{ github.actor }}
         DELETED: ${{ github.event.deleted }}
-        PRIVATE: ${{ github.event.repository.private }}
+        GH_TOKEN: ${{ github.token }}
+        PUSH_BEFORE: ${{ github.event.before }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         skip() {
           echo "::notice title=GLM security review skipped::$1"
@@ -102,13 +104,21 @@ runs:
             echo "::error::pull_request_target is not supported: it would expose secrets to untrusted code."
             exit 1
             ;;
-          *) skip "only pull_request and push events are reviewed, not $EVENT." ;;
+          schedule|workflow_dispatch)
+            PUSH_BEFORE=$(python3 -I "$ACTION_PATH/scripts/nightly_range.py")
+            [ -n "$PUSH_BEFORE" ] || skip "nothing new since the last review."
+            ;;
+          *) skip "only pull requests, pushes and scheduled runs are reviewed, not $EVENT." ;;
         esac
+        echo "before=$PUSH_BEFORE" >> "$GITHUB_OUTPUT"
+        # Asked of the API because scheduled events may not carry it
+        PRIVATE=$(gh api "repos/$REPO" --jq .private)
+        echo "private=$PRIVATE" >> "$GITHUB_OUTPUT"
         echo "run=true" >> "$GITHUB_OUTPUT"
 
         # Logs, summaries and artifacts of a public repository are readable by anyone. A pushed
         # vulnerability is already live, so its details may only go to code scanning.
-        if [ "$EVENT" = "push" ] && [ "$PRIVATE" != "true" ]; then
+        if [ "$EVENT" != "pull_request" ] && [ "$PRIVATE" != "true" ]; then
           echo "details=false" >> "$GITHUB_OUTPUT"
         else
           echo "details=true" >> "$GITHUB_OUTPUT"
@@ -152,8 +162,8 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        PUSH_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
-        PUSH_AFTER: ${{ github.event_name == 'push' && github.event.after || '' }}
+        PUSH_BEFORE: ${{ github.event_name != 'pull_request' && steps.gate.outputs.before || '' }}
+        PUSH_AFTER: ${{ github.event_name != 'pull_request' && github.sha || '' }}
         PUSH_BRANCH: ${{ github.ref_name }}
         ENABLE_CLAUDE_FILTERING: 'true'
         EXCLUDE_DIRECTORIES: ${{ inputs.exclude-directories }}
@@ -214,12 +224,12 @@ runs:
       run: cd "$RUNNER_TEMP/glm-security" && node "$ACTION_PATH/scripts/comment-pr-findings.js"
 
     - name: Report push findings
-      if: github.event_name == 'push' && inputs.report-push == 'true' && steps.scan.outputs.status == 'ok' && steps.scan.outputs.findings_count != '0'
+      if: github.event_name != 'pull_request' && inputs.report-push == 'true' && steps.scan.outputs.status == 'ok' && steps.scan.outputs.findings_count != '0'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-        PUSH_AFTER: ${{ github.event.after }}
-        REPORT_AS: ${{ github.event.repository.private && 'issue' || 'sarif' }}
+        PUSH_AFTER: ${{ github.sha }}
+        REPORT_AS: ${{ steps.gate.outputs.private == 'true' && 'issue' || 'sarif' }}
         SARIF_FILE: ${{ runner.temp }}/glm-security/results.sarif
         ACTION_PATH: ${{ github.action_path }}
       run: cd "$RUNNER_TEMP/glm-security" && node "$ACTION_PATH/scripts/report-push-findings.js"
@@ -227,11 +237,11 @@ runs:
     # A new upload in the same category closes alerts it doesn't repeat. Each push is reviewed on
     # its own, so each needs its own category or the next push would mark these findings fixed.
     - name: Upload to code scanning
-      if: github.event_name == 'push' && inputs.report-push == 'true' && !github.event.repository.private && steps.scan.outputs.status == 'ok' && steps.scan.outputs.findings_count != '0'
+      if: github.event_name != 'pull_request' && inputs.report-push == 'true' && steps.gate.outputs.private == 'false' && steps.scan.outputs.status == 'ok' && steps.scan.outputs.findings_count != '0'
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4 pinned to commit hash
       with:
         sarif_file: ${{ runner.temp }}/glm-security/results.sarif
-        category: glm-security-review/${{ github.event.after }}
+        category: glm-security-review/${{ github.sha }}
 
     # Last, so findings are always reported before the check fails
     - name: Set check result

@@ -9,9 +9,9 @@ This is a fork of [anthropics/claude-code-security-review](https://github.com/an
 ## Setup
 
 1. Add a repository secret named `ZAI_API_KEY`. Use a standard Z.ai API key: the Coding Plan terms exclude calling the API from your own applications, which the false-positive check does.
-2. Copy [`examples/security-review.yml`](examples/security-review.yml) to `.github/workflows/security-review.yml`, and replace the placeholder with a commit SHA from this repository.
+2. Copy [`examples/security-review.yml`](examples/security-review.yml), or [`examples/nightly-security-review.yml`](examples/nightly-security-review.yml) for one review a night, to `.github/workflows/security-review.yml`, and replace the placeholder with a commit SHA from this repository.
 
-To add it to every repository you own, run [`scripts/enroll_repos.py`](scripts/enroll_repos.py). It shows the plan first, and makes the changes with `--apply`. Run it on a schedule to pick up new repositories.
+To add it to every repository you own, run [`scripts/enroll_repos.py`](scripts/enroll_repos.py). It shows the plan first, and makes the changes with `--apply`. Public repositories review every PR and push, and private ones review nightly to save Actions minutes. Run it again after creating a repository.
 
 Self-hosted runners need Git 2.41 or later. GitHub-hosted ones already have it.
 
@@ -24,6 +24,7 @@ Keep `fetch-depth: 0` and `persist-credentials: false` on the checkout. Push rev
 | Pull request, and each later push to it | The whole PR diff | Inline comments. Findings already posted aren't repeated. |
 | Push to main, private repository | The pushed commits | One issue per push, leaving out findings already in an open or closed issue |
 | Push to main, public repository | The pushed commits | Code scanning alerts, visible only to people with write access |
+| Nightly or manual run | Everything since the last successful nightly review | The same as for a push |
 | Push made up only of merged PRs whose review succeeded | Nothing | Already reviewed in the PR |
 | PR from a fork, or from Dependabot | Nothing | The job says it was skipped. The change is reviewed once it's merged. |
 

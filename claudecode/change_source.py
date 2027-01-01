@@ -68,7 +68,10 @@ def load_push_change(repo_dir: Path, before: str, after: str, repo_name: str, us
         raise ChangeSourceError('Reviewing a push needs full history. Set fetch-depth: 0 on actions/checkout.')
 
     notes: List[str] = []
-    if before != ZERO_SHA and _exists(repo_dir, before):
+    if before == EMPTY_TREE:  # a scheduled review of a repository less than a day old
+        start = EMPTY_TREE
+        commits = _git(repo_dir, 'rev-list', after).split()
+    elif before != ZERO_SHA and _exists(repo_dir, before):
         start = _git(repo_dir, 'merge-base', before, after).strip()
         commits = _git(repo_dir, 'rev-list', f'{before}..{after}').split()
     else:

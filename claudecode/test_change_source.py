@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from claudecode.change_source import ChangeSourceError, already_reviewed_in_prs, load_push_change, local_diff
+from claudecode.change_source import EMPTY_TREE, ChangeSourceError, already_reviewed_in_prs, load_push_change, local_diff
 
 ZERO = "0" * 40
 
@@ -126,3 +126,10 @@ def test_gitattributes_cannot_blank_the_diff(repo, rule):
     git(root, "commit", "-q", "-m", "hide")
     change = load_push_change(root, c, git(root, "rev-parse", "HEAD"), "o/r", "me")
     assert "+evil = 1" in change.diff and change.data["additions"] == 2
+
+
+def test_empty_tree_reviews_the_whole_repository(repo):
+    root, shas = repo
+    change = load_push_change(root, EMPTY_TREE, shas[-1], "o/r", "me")
+    assert len(change.data["files"]) == 3 and sorted(change.commits) == sorted(shas)
+    assert change.notes == []

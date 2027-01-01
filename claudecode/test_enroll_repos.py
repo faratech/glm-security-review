@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -31,10 +32,17 @@ def test_done_and_excluded_repos_are_left_alone():
 
 
 def test_workflow_is_pinned_and_uses_the_default_branch():
-    text = enroll.render_workflow(enroll.TEMPLATE.read_text(), 'rust-port', SHA)
+    text = enroll.render_workflow('PUBLIC', 'app', 'rust-port', SHA)
     assert '    branches: ["rust-port"]\n' in text
     assert f'uses: {enroll.ACTION_REPO}@{SHA}\n' in text
     assert 'Copy to' not in text
+
+
+def test_private_repos_review_nightly_only():
+    text = enroll.render_workflow('PRIVATE', 'app', 'main', SHA)
+    assert re.search(r"cron: '[0-5]?\d 0 \* \* \*'\n      timezone: America/New_York\n", text)
+    assert f'uses: {enroll.ACTION_REPO}@{SHA}\n' in text
+    assert 'pull_request:' not in text and 'push:' not in text
 
 
 class FakeGh:
@@ -45,6 +53,9 @@ class FakeGh:
         self.calls.append((args, stdin))
         if args[-1].endswith('/actions/permissions'):
             return json.dumps({'enabled': self.actions_on})
+        if '/actions/workflows?' in args[-1]:
+            paths = ('.github/workflows/deploy.yml', enroll.WORKFLOW, 'dynamic/dependabot/update')
+            return json.dumps({'workflows': [{'id': i, 'state': 'active', 'path': p} for i, p in enumerate(paths)]})
         if 'PUT' not in args and '/contents/' in args[1] and not self.has_workflow:
             raise enroll.GhError('gh: Not Found (HTTP 404)')
         return '{}'
@@ -60,26 +71,28 @@ def set_up(monkeypatch, fake, enable=False):
 
 def test_actions_off_changes_nothing_unless_asked(monkeypatch):
     fake = FakeGh(actions_on=False)
-    assert set_up(monkeypatch, fake) is None
+    assert set_up(monkeypatch, fake)[0] is None
     assert fake.writes() == []
 
 
-def test_actions_is_turned_on_last(monkeypatch):
+def test_other_workflows_are_disabled_before_actions_is_turned_on(monkeypatch):
     fake = FakeGh(actions_on=False)
-    set_up(monkeypatch, fake, enable=True)
-    assert [w[0] for w in fake.writes()] == ['secret', 'api', 'api']
+    _, disabled = set_up(monkeypatch, fake, enable=True)
+    assert disabled == ['.github/workflows/deploy.yml']
+    assert [w[0] for w in fake.writes()] == ['secret', 'api', 'api', 'api']
+    assert fake.writes()[-2][-1].endswith('/workflows/0/disable')
     assert 'enabled=true' in fake.writes()[-1]
     assert not any('allowed_actions' in part for part in fake.writes()[-1])
 
 
 def test_key_is_passed_on_stdin_and_commit_skips_ci(monkeypatch):
     fake = FakeGh()
-    assert set_up(monkeypatch, fake) == 'added'
+    assert set_up(monkeypatch, fake) == ('added', [])
     assert not any('the-key' in part for args, _ in fake.calls for part in args)
     assert '[skip ci]' in json.loads(fake.calls[-1][1])['message']
 
 
 def test_existing_workflow_is_not_overwritten(monkeypatch):
     fake = FakeGh(has_workflow=True)
-    assert 'kept' in set_up(monkeypatch, fake)
+    assert 'kept' in set_up(monkeypatch, fake)[0]
     assert [w[0] for w in fake.writes()] == ['secret']

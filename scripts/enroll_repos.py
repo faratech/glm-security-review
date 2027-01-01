@@ -5,14 +5,17 @@ Shows what it would do unless --apply is given. Needs the gh CLI logged in with 
 scopes. The Z.ai key is read from ZAI_API_KEY, or from ~/.config/glm-security/env.
 
 Each repository gets a ZAI_API_KEY secret and .github/workflows/security-review.yml on its default
-branch. Forks and archived repositories are left alone, as are names listed in
+branch. Public ones review each pull request and push. Private ones, which pay for Actions minutes,
+review once a night. Forks and archived repositories are left alone, as are names listed in
 ~/.config/glm-security/exclude. A repository is set up only once, so removing the workflow or turning
 Actions off later is respected. For the same reason, one with Actions turned off is skipped unless
---enable-actions is given.
+--enable-actions is given. That also disables every other workflow in it, and records them in the
+state file so they can be enabled again.
 """
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -23,7 +26,8 @@ CONFIG = Path.home() / '.config/glm-security'
 STATE = Path.home() / '.local/state/glm-security/enrolled.json'
 WORKFLOW = '.github/workflows/security-review.yml'
 ACTION_REPO = 'faratech/glm-security-review'
-TEMPLATE = Path(__file__).resolve().parent.parent / 'examples/security-review.yml'
+EXAMPLES = Path(__file__).resolve().parent.parent / 'examples'
+TEMPLATES = {'PUBLIC': EXAMPLES / 'security-review.yml', 'PRIVATE': EXAMPLES / 'nightly-security-review.yml'}
 
 
 class GhError(RuntimeError):
@@ -72,21 +76,35 @@ def skip_reason(repo, enrolled, excluded):
     return None
 
 
-def render_workflow(template, branch, sha):
-    """The example workflow for one repository's default branch, pinned to a version of the action."""
-    text = template.split('\n', 1)[1]  # the first line is for people copying the file by hand
-    for old, new in (('branches: [main]', f'branches: [{json.dumps(branch)}]'),
-                     ('REPLACE_WITH_COMMIT_SHA', sha)):
+def render_workflow(visibility, name, branch, sha):
+    """The example workflow for one repository, pinned to a version of the action."""
+    text = TEMPLATES[visibility].read_text().split('\n', 1)[1]  # the first line is for people copying by hand
+    if visibility == 'PUBLIC':
+        when = ('branches: [main]', f'branches: [{json.dumps(branch)}]')
+    else:  # spread over the hour after midnight, because the repositories share one rate-limited key
+        when = ("cron: '0 0 * * *'", f"cron: '{int(hashlib.sha256(name.encode()).hexdigest(), 16) % 60} 0 * * *'")
+    for old, new in (when, ('REPLACE_WITH_COMMIT_SHA', sha)):
         if text.count(old) != 1:
             raise ValueError(f'The example workflow should contain {old!r} exactly once')
         text = text.replace(old, new)
     return text
 
 
+def disable_other_workflows(slug):
+    """Turn off every workflow but ours, and return their paths."""
+    disabled = []
+    for flow in gh_json('api', f'repos/{slug}/actions/workflows?per_page=100')['workflows']:
+        # GitHub's own dynamic workflows, such as Dependabot's, have no file and run regardless
+        if flow['state'] == 'active' and flow['path'] != WORKFLOW and flow['path'].startswith('.github/'):
+            gh('api', '-X', 'PUT', f"repos/{slug}/actions/workflows/{flow['id']}/disable")
+            disabled.append(flow['path'])
+    return disabled
+
+
 def set_up(slug, branch, workflow, key, author, enable_actions):
     if not gh_json('api', f'repos/{slug}/actions/permissions')['enabled']:
         if not enable_actions:
-            return None
+            return None, []
     else:
         enable_actions = False
     gh('secret', 'set', 'ZAI_API_KEY', '--repo', slug, stdin=key)
@@ -104,16 +122,18 @@ def set_up(slug, branch, workflow, key, author, enable_actions):
         }
         gh('api', '-X', 'PUT', f'repos/{slug}/contents/{WORKFLOW}', '--input', '-', stdin=json.dumps(body))
         result = 'added'
+    disabled = []
     if enable_actions:  # last, so nothing runs before the setup is complete
+        disabled = disable_other_workflows(slug)
         gh('api', '-X', 'PUT', f'repos/{slug}/actions/permissions', '-F', 'enabled=true')
-        result += ', Actions turned on'
-    return result
+        result += f', Actions turned on, {len(disabled)} other workflow(s) disabled'
+    return result, disabled
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--apply', action='store_true', help='make the changes')
-    parser.add_argument('--enable-actions', action='store_true', help='turn Actions on where it is off')
+    parser.add_argument('--enable-actions', action='store_true', help='turn Actions on where it is off, for this review only')
     parser.add_argument('--only', nargs='+', metavar='NAME', help='limit to these repositories')
     parser.add_argument('--public-only', action='store_true', help='leave private repositories alone')
     parser.add_argument('--sha', help=f'version of the action to pin (default: latest {ACTION_REPO} main)')
@@ -133,7 +153,6 @@ def main():
 
     key = read_key()
     sha = args.sha or gh_json('api', f'repos/{ACTION_REPO}/commits/main')['sha']
-    template = TEMPLATE.read_text()
     failed = False
     for repo in todo:
         name, branch = repo['name'], repo['defaultBranchRef']['name']
@@ -141,15 +160,15 @@ def main():
             print(f'{name}: would be set up on {branch}')
             continue
         try:
-            result = set_up(f"{user['login']}/{name}", branch, render_workflow(template, branch, sha),
-                            key, author, args.enable_actions)
+            workflow = render_workflow(repo['visibility'], name, branch, sha)
+            result, disabled = set_up(f"{user['login']}/{name}", branch, workflow, key, author, args.enable_actions)
         except (GhError, subprocess.TimeoutExpired) as error:
             failed = True
             result = f'FAILED: {error}'
         else:
             if result is None:
                 continue  # Actions is off. Say nothing, since scheduled runs would repeat it every time.
-            enrolled[repo['id']] = name
+            enrolled[repo['id']] = {'name': name, 'disabled_workflows': disabled}
             STATE.parent.mkdir(parents=True, exist_ok=True)
             STATE.write_text(json.dumps(enrolled, indent=1, sort_keys=True))
         print(f'{name}: {result}', flush=True)

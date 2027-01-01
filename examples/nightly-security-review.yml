@@ -1,0 +1,53 @@
+# Copy to .github/workflows/security-review.yml and add a ZAI_API_KEY repository secret.
+name: Security review
+
+# One review a night of everything that reached the default branch since the last successful one.
+on:
+  schedule:
+    - cron: '0 0 * * *'
+      timezone: America/New_York
+  workflow_dispatch:
+
+concurrency:
+  group: security-review
+
+permissions: {}
+
+jobs:
+  # Private repositories pay for each started minute, so quiet nights use the cheapest runner.
+  check:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/security-review.yml/runs?branch=$GITHUB_REF_NAME&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+          if [ "$last" = "$GITHUB_SHA" ]; then changed=false; else changed=true; fi
+          echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
+
+  review:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read           # to find the last successful review
+      pull-requests: read
+      issues: write           # private repositories: findings become an issue
+      security-events: write  # public repositories: findings become code scanning alerts
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: faratech/glm-security-review@REPLACE_WITH_COMMIT_SHA
+        with:
+          zai-api-key: ${{ secrets.ZAI_API_KEY }}
