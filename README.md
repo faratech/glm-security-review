@@ -11,6 +11,8 @@ This is a fork of [anthropics/claude-code-security-review](https://github.com/an
 1. Add a repository secret named `ZAI_API_KEY`. Use a standard Z.ai API key: the Coding Plan terms exclude calling the API from your own applications, which the false-positive check does.
 2. Copy [`examples/security-review.yml`](examples/security-review.yml) to `.github/workflows/security-review.yml`, and replace the placeholder with a commit SHA from this repository.
 
+To add it to every repository you own, run [`scripts/enroll_repos.py`](scripts/enroll_repos.py). It shows the plan first, and makes the changes with `--apply`. Run it on a schedule to pick up new repositories.
+
 Self-hosted runners need Git 2.41 or later. GitHub-hosted ones already have it.
 
 Keep `fetch-depth: 0` and `persist-credentials: false` on the checkout. Push reviews need the history, and the reviewer shouldn't be able to read a GitHub token from `.git/config`.
@@ -25,7 +27,7 @@ Keep `fetch-depth: 0` and `persist-credentials: false` on the checkout. Push rev
 | Push made up only of merged PRs whose review succeeded | Nothing | Already reviewed in the PR |
 | PR from a fork, or from Dependabot | Nothing | The job says it was skipped. The change is reviewed once it's merged. |
 
-**Findings don't fail the check by default.** Set `fail-on-severity` to change that. **A review that doesn't complete always fails the check**, so a timeout or API error never looks like a clean result.
+**Findings don't fail the check by default.** Set `fail-on-severity` to change that. **A review that doesn't complete always fails the check**, so a timeout or API error never looks like a clean result. If Z.ai reports its rate limit, the review waits for a turn within `timeout-minutes`.
 
 Code scanning alerts from this action don't close themselves when the code is fixed, because each push is reviewed separately. Dismiss them by hand.
 

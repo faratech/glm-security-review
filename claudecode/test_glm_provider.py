@@ -33,6 +33,32 @@ def run_with(results, tmp_path, **kwargs):
         return SimpleClaudeRunner(**kwargs).run_security_audit(tmp_path, "p"), run
 
 
+BUSY = cli_result("API Error: 429 [1302][Rate limit reached for requests]", returncode=1, is_error=True)
+BROKE = cli_result("API Error: 429 [1113][Insufficient balance or no resource package. Please recharge.]",
+                   returncode=1, is_error=True)
+
+
+class TestRateLimits:
+    def test_waits_for_its_turn_without_using_up_attempts(self, tmp_path):
+        (ok, error, _), run = run_with([BUSY] * 6 + [cli_result(GOOD)], tmp_path)
+        assert ok, error
+        assert run.call_count == 7
+
+    def test_waiting_stays_inside_the_time_budget(self, tmp_path):
+        clock = [0.0]
+        with patch("subprocess.run", return_value=BUSY), \
+             patch("time.monotonic", side_effect=lambda: clock[0]), \
+             patch("time.sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)):
+            ok, error, _ = SimpleClaudeRunner(timeout_minutes=10).run_security_audit(tmp_path, "p")
+        assert not ok and "1302" in error
+        assert clock[0] <= 600
+
+    def test_an_empty_balance_fails_at_once(self, tmp_path):
+        (ok, error, _), run = run_with([BROKE], tmp_path)
+        assert not ok and "Insufficient balance" in error
+        assert run.call_count == 1
+
+
 class TestCliWiring:
     def call(self, tmp_path):
         env = {"ZAI_API_KEY": "zk", "GITHUB_TOKEN": "gh-secret", "ANTHROPIC_API_KEY": "other",
@@ -93,8 +119,8 @@ class TestFailClosed:
         assert ok
 
     def test_is_error_with_zero_exit_is_an_error(self, tmp_path):
-        (ok, error, _), _ = run_with([cli_result("API Error: 529", is_error=True)] * 3, tmp_path)
-        assert not ok and "529" in error
+        (ok, error, _), _ = run_with([cli_result("API Error: 500", is_error=True)] * 3, tmp_path)
+        assert not ok and "500" in error
 
     def test_prompt_too_long_detected_with_nonzero_exit(self, tmp_path):
         (ok, error, _), _ = run_with([cli_result("Prompt is too long", returncode=1, is_error=True)], tmp_path)

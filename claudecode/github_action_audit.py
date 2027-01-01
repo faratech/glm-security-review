@@ -13,8 +13,9 @@ import requests
 from typing import Dict, Any, List, Tuple, Optional
 from pathlib import Path
 from urllib.parse import quote
+import random
 import re
-import time 
+import time
 
 # Import existing components we can reuse
 from claudecode.prompts import get_security_audit_prompt
@@ -36,6 +37,9 @@ from claudecode.constants import (
 from claudecode.logger import get_logger
 
 logger = get_logger(__name__)
+
+# The Z.ai errors that clear by themselves. Its other 429s mean an empty balance or a plan limit.
+RATE_LIMITED = re.compile(r'\b(1302|1305)\b|rate limit reached|overloaded|API Error: 529', re.IGNORECASE)
 
 class ConfigurationError(ValueError):
     """Raised when configuration is invalid or missing."""
@@ -277,7 +281,8 @@ class SimpleClaudeRunner:
             # HOME is a throwaway so no user configuration or credentials are in reach
             with tempfile.TemporaryDirectory() as home:
                 NUM_RETRIES = 3
-                for attempt in range(NUM_RETRIES):
+                attempt = 0
+                while attempt < NUM_RETRIES:
                     if attempt:
                         time.sleep(5 * attempt)
                     remaining = deadline - time.monotonic()
@@ -308,6 +313,18 @@ class SimpleClaudeRunner:
                         error = f"Claude Code execution failed with return code {result.returncode}: {message[:500]}"
                         if re.search(r'failed to authenticate|API Error: 40[13]', message, re.IGNORECASE):
                             return False, error, {}  # Retrying can't fix a bad key
+                        if RATE_LIMITED.search(message):
+                            # Other repositories share the key. Wait for a turn, at varied intervals
+                            # so that queued reviews don't all come back at the same moment.
+                            pause = random.uniform(30, 90)
+                            if time.monotonic() + pause >= deadline:
+                                return False, error, {}
+                            logger.warning('Z.ai is busy; trying again in %d seconds', pause)
+                            time.sleep(pause)
+                            continue
+                        if 'API Error: 429' in message:
+                            return False, error, {}  # Balance or plan limits need the account owner
+                        attempt += 1
                         continue
                     
                     usage = wrapper.get('usage') or {}
@@ -324,6 +341,7 @@ class SimpleClaudeRunner:
                     bad_results += 1
                     if bad_results == 2:
                         break
+                    attempt += 1
             
             return False, error, {}
             
