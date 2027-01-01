@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 
 from claudecode.constants import API_KEY_ENV
 
+NEARBY_LINES = 3
 SEVERITY_RANK = {'LOW': 1, 'MEDIUM': 2, 'HIGH': 3}
 
 
@@ -28,16 +29,24 @@ def resolve_in_repo(repo_dir: Path, file_path: str) -> Path:
     return path
 
 
-def _line_text(repo_dir: Path, file_path: str, line: int) -> str:
+def _read_lines(repo_dir: Path, file_path: str) -> List[str]:
     try:
-        lines = resolve_in_repo(repo_dir, file_path).read_text(encoding='utf-8', errors='replace').splitlines()
-        return lines[line - 1].strip() if 0 < line <= len(lines) else ''
+        text = resolve_in_repo(repo_dir, file_path).read_text(encoding='utf-8', errors='replace')
+        return [line.strip() for line in text.splitlines()]
     except (OSError, ValueError):
-        return ''
+        return []
+
+
+def _fingerprint(path: str, anchor: str) -> str:
+    return hashlib.sha256(f'{path}\0{anchor}'.encode('utf-8', 'replace')).hexdigest()[:16]
 
 
 def annotate_findings(findings: List[Dict[str, Any]], repo_dir: Path) -> List[Dict[str, Any]]:
-    """Normalize paths and add a fingerprint that survives line shifts and rewording."""
+    """Normalize paths and add a fingerprint that survives line shifts and rewording.
+
+    `nearby` holds the fingerprints of the surrounding lines, so the reporters can recognize a finding
+    that an earlier run placed a line or two away.
+    """
     annotated = []
     for finding in findings:
         path = str(finding.get('file', '')).removeprefix('./')
@@ -45,10 +54,12 @@ def annotate_findings(findings: List[Dict[str, Any]], repo_dir: Path) -> List[Di
             line = max(int(finding.get('line') or 1), 1)
         except (TypeError, ValueError):
             line = 1
+        lines = _read_lines(repo_dir, path)
         # Without readable line text, the line number is the best identity available
-        anchor = _line_text(repo_dir, path, line) or f'line {line}'
-        digest = hashlib.sha256(f'{path}\0{anchor}'.encode('utf-8', 'replace')).hexdigest()
-        annotated.append({**finding, 'file': path, 'line': line, 'fingerprint': digest[:16]})
+        anchor = (lines[line - 1] if line <= len(lines) else '') or f'line {line}'
+        around = lines[max(line - 1 - NEARBY_LINES, 0):line + NEARBY_LINES]
+        annotated.append({**finding, 'file': path, 'line': line, 'fingerprint': _fingerprint(path, anchor),
+                          'nearby': sorted({_fingerprint(path, text) for text in around if text})})
     return annotated
 
 

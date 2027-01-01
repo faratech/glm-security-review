@@ -7,7 +7,7 @@ const { buildSarif, planIssue } = require('./report-push-findings.js');
 const finding = (o = {}) => ({ file: 'a.py', line: 2, severity: 'HIGH', category: 'sql_injection',
   description: 'SQL injection', fingerprint: 'f1', ...o });
 const files = [{ filename: 'a.py', patch: '@@ -1,2 +1,4 @@\n ctx\n+new2\n-old\n+new3\n ctx4' }];
-const bot = { type: 'Bot' };
+const bot = { type: 'Bot', login: 'github-actions[bot]' };
 const sha = 'c'.repeat(40);
 
 describe('sanitize', () => {
@@ -57,9 +57,18 @@ describe('planReview', () => {
     expect(r.comments).toHaveLength(1);
     expect(r.comments[0].line).toBe(4);
   });
-  test('same category a line or two away is the same finding', () => {
-    expect(planReview([finding({ fingerprint: 'zz', line: 3 })], files, [posted(finding())], sha)).toBeNull();
-    expect(planReview([finding({ fingerprint: 'zz', line: 40 })], files, [posted(finding())], sha)).not.toBeNull();
+  test('the same problem reported a line away is not repeated while the old line is still there', () => {
+    const moved = finding({ fingerprint: 'zz', line: 3, nearby: ['f1', 'other'] });
+    expect(planReview([moved], files, [posted(finding())], sha)).toBeNull();
+    expect(planReview([{ ...moved, category: 'xss' }], files, [posted(finding())], sha)).not.toBeNull();
+  });
+  test('a new problem that replaces a reported line is posted', () => {
+    const replaced = finding({ fingerprint: 'zz', line: 2, nearby: ['other'] });
+    expect(planReview([replaced], files, [posted(finding())], sha).comments).toHaveLength(1);
+  });
+  test('markers echoed by another bot are ignored', () => {
+    const other = { user: { type: 'Bot', login: 'some-linter[bot]' }, body: lib.marker(finding()) };
+    expect(planReview([finding()], files, [other], sha)).not.toBeNull();
   });
   test('a person cannot suppress findings by pasting a marker', () => {
     const forged = { user: { type: 'User' }, body: lib.marker(finding()) };

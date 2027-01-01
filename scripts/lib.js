@@ -4,7 +4,7 @@ const fs = require('fs');
 const childProcess = require('child_process');
 
 const MARKER = /<!-- glm-security ([A-Za-z0-9_-]+) -->/g;
-const NEARBY_LINES = 3;
+const REPORTER = 'github-actions[bot]';
 
 /** Call the GitHub API through the gh CLI. Arguments are passed as an array, so nothing is shell-parsed. */
 function ghApi(endpoint, method = 'GET', data = null) {
@@ -56,6 +56,7 @@ function normalize(f) {
     recommendation: f.recommendation || meta.recommendation,
   };
   out.fingerprint = f.fingerprint || `${out.file}:${out.line}`;
+  out.nearby = f.nearby || [];
   return out;
 }
 
@@ -83,13 +84,19 @@ function readMarkers(body) {
   return found;
 }
 
-/** Drop findings already reported in `posts`, and repeats within this run. Only bot posts count. */
+/**
+ * Drop findings already reported in `posts`, and repeats within this run. Only posts by the workflow's
+ * own account count, because other bots may echo text that a PR author controls.
+ *
+ * The model sometimes reports the same problem a line or two away, so a finding also counts as known if
+ * the line reported earlier is still close by. If that line has been replaced, the finding is new.
+ */
 function onlyNew(findings, posts) {
-  const known = posts.filter((p) => p.user && p.user.type === 'Bot').flatMap((p) => readMarkers(p.body));
+  const known = posts.filter((p) => p.user && p.user.login === REPORTER).flatMap((p) => readMarkers(p.body));
   const fresh = [];
   for (const f of findings) {
     const seen = known.some((k) => k.fp === f.fingerprint
-      || (k.file === f.file && k.cat === f.category && Math.abs(k.line - f.line) <= NEARBY_LINES));
+      || (k.cat === f.category && f.nearby.includes(k.fp)));
     if (seen) continue;
     fresh.push(f);
     known.push({ fp: f.fingerprint });
