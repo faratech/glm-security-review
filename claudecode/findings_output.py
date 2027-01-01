@@ -52,6 +52,10 @@ def annotate_findings(findings: List[Dict[str, Any]], repo_dir: Path) -> List[Di
         lines = _read_lines(repo_dir, path)
         # Without readable line text, the line number is the best identity available
         anchor = (lines[line - 1] if line <= len(lines) else '') or f'line {line}'
+        # Tell repeats of the same line apart, or reporting one would hide the others
+        repeat = lines[:line - 1].count(anchor)
+        if repeat:
+            anchor += f'\0{repeat}'
         annotated.append({**finding, 'file': path, 'line': line, 'fingerprint': _fingerprint(path, anchor)})
     return annotated
 

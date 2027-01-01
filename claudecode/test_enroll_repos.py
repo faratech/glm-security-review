@@ -66,7 +66,8 @@ class FakeGh:
 
 def set_up(monkeypatch, fake, enable=False):
     monkeypatch.setattr(enroll, 'gh', fake)
-    return enroll.set_up('me/app', 'main', 'wf', 'the-key', {'name': 'me', 'email': 'e'}, enable)
+    disabled = []
+    return enroll.set_up('me/app', 'main', 'wf', 'the-key', {'name': 'me', 'email': 'e'}, enable, disabled), disabled
 
 
 def test_actions_off_changes_nothing_unless_asked(monkeypatch):

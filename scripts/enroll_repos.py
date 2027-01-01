@@ -90,21 +90,19 @@ def render_workflow(visibility, name, branch, sha):
     return text
 
 
-def disable_other_workflows(slug):
-    """Turn off every workflow but ours, and return their paths."""
-    disabled = []
+def disable_other_workflows(slug, disabled):
+    """Turn off every workflow but ours, adding each path to `disabled` as it goes."""
     for flow in gh_json('api', f'repos/{slug}/actions/workflows?per_page=100')['workflows']:
         # GitHub's own dynamic workflows, such as Dependabot's, have no file and run regardless
         if flow['state'] == 'active' and flow['path'] != WORKFLOW and flow['path'].startswith('.github/'):
             gh('api', '-X', 'PUT', f"repos/{slug}/actions/workflows/{flow['id']}/disable")
             disabled.append(flow['path'])
-    return disabled
 
 
-def set_up(slug, branch, workflow, key, author, enable_actions):
+def set_up(slug, branch, workflow, key, author, enable_actions, disabled):
     if not gh_json('api', f'repos/{slug}/actions/permissions')['enabled']:
         if not enable_actions:
-            return None, []
+            return None
     else:
         enable_actions = False
     gh('secret', 'set', 'ZAI_API_KEY', '--repo', slug, stdin=key)
@@ -122,12 +120,11 @@ def set_up(slug, branch, workflow, key, author, enable_actions):
         }
         gh('api', '-X', 'PUT', f'repos/{slug}/contents/{WORKFLOW}', '--input', '-', stdin=json.dumps(body))
         result = 'added'
-    disabled = []
     if enable_actions:  # last, so nothing runs before the setup is complete
-        disabled = disable_other_workflows(slug)
+        disable_other_workflows(slug, disabled)
         gh('api', '-X', 'PUT', f'repos/{slug}/actions/permissions', '-F', 'enabled=true')
         result += f', Actions turned on, {len(disabled)} other workflow(s) disabled'
-    return result, disabled
+    return result
 
 
 def main():
@@ -159,12 +156,15 @@ def main():
         if not args.apply:
             print(f'{name}: would be set up on {branch}')
             continue
+        disabled = []
         try:
             workflow = render_workflow(repo['visibility'], name, branch, sha)
-            result, disabled = set_up(f"{user['login']}/{name}", branch, workflow, key, author, args.enable_actions)
+            result = set_up(f"{user['login']}/{name}", branch, workflow, key, author, args.enable_actions, disabled)
         except (GhError, subprocess.TimeoutExpired) as error:
             failed = True
             result = f'FAILED: {error}'
+            if disabled:
+                result += f'\n  already disabled: {", ".join(disabled)}'
         else:
             if result is None:
                 continue  # Actions is off. Say nothing, since scheduled runs would repeat it every time.
