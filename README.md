@@ -11,6 +11,8 @@ This is a fork of [anthropics/claude-code-security-review](https://github.com/an
 1. Add a repository secret named `ZAI_API_KEY`. Use a standard Z.ai API key: the Coding Plan terms exclude calling the API from your own applications, which the false-positive check does.
 2. Copy [`examples/security-review.yml`](examples/security-review.yml) to `.github/workflows/security-review.yml`, and replace the placeholder with a commit SHA from this repository.
 
+Self-hosted runners need Git 2.41 or later. GitHub-hosted ones already have it.
+
 Keep `fetch-depth: 0` and `persist-credentials: false` on the checkout. Push reviews need the history, and the reviewer shouldn't be able to read a GitHub token from `.git/config`.
 
 ## What happens

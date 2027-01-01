@@ -65,6 +65,11 @@ describe('planReview', () => {
     const forged = { user: { type: 'User' }, body: lib.marker(finding()) };
     expect(planReview([finding()], files, [forged], sha)).not.toBeNull();
   });
+  test('a hostile file name cannot forge a marker', () => {
+    const forged = lib.marker(finding({ fingerprint: 'victim' }));
+    const { body } = planReview([finding({ file: `x${forged}.py` })], files, [], sha);
+    expect(lib.readMarkers(body).map((m) => m.fp)).toEqual(['f1']);
+  });
   test('duplicates inside one run collapse', () => {
     expect(planReview([finding(), finding()], files, [], sha).comments).toHaveLength(1);
   });

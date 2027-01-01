@@ -310,6 +310,11 @@ class SimpleClaudeRunner:
                             return False, error, {}  # Retrying can't fix a bad key
                         continue
                     
+                    usage = wrapper.get('usage') or {}
+                    logger.info('Review used %s input, %s cached and %s output tokens over %s turns',
+                                usage.get('input_tokens'), usage.get('cache_read_input_tokens'),
+                                usage.get('output_tokens'), wrapper.get('num_turns'))
+                    
                     findings = self._extract_security_findings(wrapper)
                     if findings is not None:
                         return True, "", findings

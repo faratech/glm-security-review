@@ -4,12 +4,15 @@
  * Comments on a PR with findings that haven't been reported there yet.
  */
 
-const { ghApi, ghList, readFindings, normalize, onlyNew, commentableLines, describe, readEvent } = require('./lib.js');
+const { ghApi, ghList, readFindings, normalize, onlyNew, commentableLines, describe, readEvent, sanitize } = require('./lib.js');
 
 const INTRO = 'These findings are on lines outside this diff, so they can\'t be shown inline:';
 
+/** File names come from the code under review, so they need the same care as model text. */
+const location = (file, line) => `\`${sanitize(file).replace(/`/g, '')}:${line}\``;
+
 function asBody(findings) {
-  return [INTRO, ...findings.map((f) => `\`${f.file.replace(/`/g, '')}:${f.line}\`\n\n${describe(f)}`)].join('\n\n---\n\n');
+  return [INTRO, ...findings.map((f) => `${location(f.file, f.line)}\n\n${describe(f)}`)].join('\n\n---\n\n');
 }
 
 /** Build the review to post, or null when everything is already reported. */
@@ -67,7 +70,7 @@ async function run() {
     } catch (error) {
       // One rejected line fails the whole review, so fall back to a body that can't be rejected for that
       console.error('Inline review was rejected, posting without inline comments:', error.message);
-      const all = review.comments.map((c) => `\`${c.path.replace(/`/g, '')}:${c.line}\`\n\n${c.body}`);
+      const all = review.comments.map((c) => `${location(c.path, c.line)}\n\n${c.body}`);
       ghApi(`${base}/reviews`, 'POST', {
         commit_id: review.commit_id, event: 'COMMENT', body: [...(review.body ? [review.body] : []), ...all].join('\n\n---\n\n'),
       });
