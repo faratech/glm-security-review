@@ -297,6 +297,11 @@ class TestOutput:
         assert moved["file"] == "a.py"
         assert annotate_findings([{"file": "a.py", "line": 1}], tmp_path)[0]["fingerprint"] != first["fingerprint"]
 
+    def test_identical_lines_are_separate_findings(self, tmp_path):
+        (tmp_path / "a.py").write_text("run(x)\nsafe()\nrun(x)\n")
+        one, two = annotate_findings([{"file": "a.py", "line": 1}, {"file": "a.py", "line": 3}], tmp_path)
+        assert one["fingerprint"] != two["fingerprint"]
+
     def test_annotate_does_not_read_outside_repo(self, tmp_path):
         assert annotate_findings([{"file": "/etc/passwd", "line": 1}], tmp_path)[0]["fingerprint"]
 
