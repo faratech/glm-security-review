@@ -39,7 +39,7 @@ from claudecode.logger import get_logger
 logger = get_logger(__name__)
 
 # The Z.ai errors that clear by themselves. Its other 429s mean an empty balance or a plan limit.
-RATE_LIMITED = re.compile(r'\b(1302|1305)\b|rate limit reached|overloaded|API Error: 529', re.IGNORECASE)
+RATE_LIMITED = re.compile(r'API Error: (529|429\b.*(\b1302\b|\b1305\b|rate limit reached))', re.IGNORECASE | re.DOTALL)
 
 class ConfigurationError(ValueError):
     """Raised when configuration is invalid or missing."""

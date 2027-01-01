@@ -57,14 +57,9 @@ describe('planReview', () => {
     expect(r.comments).toHaveLength(1);
     expect(r.comments[0].line).toBe(4);
   });
-  test('the same problem reported a line away is not repeated while the old line is still there', () => {
-    const moved = finding({ fingerprint: 'zz', line: 3, nearby: ['f1', 'other'] });
-    expect(planReview([moved], files, [posted(finding())], sha)).toBeNull();
-    expect(planReview([{ ...moved, category: 'xss' }], files, [posted(finding())], sha)).not.toBeNull();
-  });
-  test('a new problem that replaces a reported line is posted', () => {
-    const replaced = finding({ fingerprint: 'zz', line: 2, nearby: ['other'] });
-    expect(planReview([replaced], files, [posted(finding())], sha).comments).toHaveLength(1);
+  test('a new problem next to a reported one is posted', () => {
+    const next = finding({ fingerprint: 'zz', line: 3 });
+    expect(planReview([next], files, [posted(finding())], sha).comments).toHaveLength(1);
   });
   test('markers echoed by another bot are ignored', () => {
     const other = { user: { type: 'Bot', login: 'some-linter[bot]' }, body: lib.marker(finding()) };

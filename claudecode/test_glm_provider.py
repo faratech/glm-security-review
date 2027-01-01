@@ -59,6 +59,12 @@ class TestRateLimits:
         assert run.call_count == 1
 
 
+    def test_unrelated_errors_keep_the_normal_retry_limit(self, tmp_path):
+        other = cli_result("API Error: 500 overloaded, request 1302", returncode=1, is_error=True)
+        (ok, _, _), run = run_with([other] * 3, tmp_path)
+        assert not ok and run.call_count == 3
+
+
 class TestCliWiring:
     def call(self, tmp_path):
         env = {"ZAI_API_KEY": "zk", "GITHUB_TOKEN": "gh-secret", "ANTHROPIC_API_KEY": "other",
@@ -290,16 +296,6 @@ class TestOutput:
         assert first["fingerprint"] == moved["fingerprint"]
         assert moved["file"] == "a.py"
         assert annotate_findings([{"file": "a.py", "line": 1}], tmp_path)[0]["fingerprint"] != first["fingerprint"]
-
-    def test_nearby_fingerprints_cover_only_lines_still_present(self, tmp_path):
-        f = tmp_path / "a.py"
-        f.write_text("one\n\ntwo\nthree\nfour\nfive\nsix\n")
-        old = annotate_findings([{"file": "a.py", "line": 3}], tmp_path)[0]
-        near = annotate_findings([{"file": "a.py", "line": 4}], tmp_path)[0]
-        assert old["fingerprint"] in near["nearby"]
-        assert old["fingerprint"] not in annotate_findings([{"file": "a.py", "line": 7}], tmp_path)[0]["nearby"]
-        f.write_text("one\n\nreplaced\nthree\n")
-        assert old["fingerprint"] not in annotate_findings([{"file": "a.py", "line": 4}], tmp_path)[0]["nearby"]
 
     def test_annotate_does_not_read_outside_repo(self, tmp_path):
         assert annotate_findings([{"file": "/etc/passwd", "line": 1}], tmp_path)[0]["fingerprint"]

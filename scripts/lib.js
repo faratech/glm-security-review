@@ -56,7 +56,6 @@ function normalize(f) {
     recommendation: f.recommendation || meta.recommendation,
   };
   out.fingerprint = f.fingerprint || `${out.file}:${out.line}`;
-  out.nearby = f.nearby || [];
   return out;
 }
 
@@ -86,17 +85,14 @@ function readMarkers(body) {
 
 /**
  * Drop findings already reported in `posts`, and repeats within this run. Only posts by the workflow's
- * own account count, because other bots may echo text that a PR author controls.
- *
- * The model sometimes reports the same problem a line or two away, so a finding also counts as known if
- * the line reported earlier is still close by. If that line has been replaced, the finding is new.
+ * own account count, because other bots may echo text that a PR author controls. Matching is exact: a
+ * near match could hide a new problem next to an old one, which is worse than an occasional repeat.
  */
 function onlyNew(findings, posts) {
   const known = posts.filter((p) => p.user && p.user.login === REPORTER).flatMap((p) => readMarkers(p.body));
   const fresh = [];
   for (const f of findings) {
-    const seen = known.some((k) => k.fp === f.fingerprint
-      || (k.cat === f.category && f.nearby.includes(k.fp)));
+    const seen = known.some((k) => k.fp === f.fingerprint);
     if (seen) continue;
     fresh.push(f);
     known.push({ fp: f.fingerprint });

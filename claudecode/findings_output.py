@@ -7,7 +7,6 @@ from typing import Any, Dict, List
 
 from claudecode.constants import API_KEY_ENV
 
-NEARBY_LINES = 3
 SEVERITY_RANK = {'LOW': 1, 'MEDIUM': 2, 'HIGH': 3}
 
 
@@ -42,11 +41,7 @@ def _fingerprint(path: str, anchor: str) -> str:
 
 
 def annotate_findings(findings: List[Dict[str, Any]], repo_dir: Path) -> List[Dict[str, Any]]:
-    """Normalize paths and add a fingerprint that survives line shifts and rewording.
-
-    `nearby` holds the fingerprints of the surrounding lines, so the reporters can recognize a finding
-    that an earlier run placed a line or two away.
-    """
+    """Normalize paths and add a fingerprint that survives line shifts and rewording."""
     annotated = []
     for finding in findings:
         path = str(finding.get('file', '')).removeprefix('./')
@@ -57,9 +52,7 @@ def annotate_findings(findings: List[Dict[str, Any]], repo_dir: Path) -> List[Di
         lines = _read_lines(repo_dir, path)
         # Without readable line text, the line number is the best identity available
         anchor = (lines[line - 1] if line <= len(lines) else '') or f'line {line}'
-        around = lines[max(line - 1 - NEARBY_LINES, 0):line + NEARBY_LINES]
-        annotated.append({**finding, 'file': path, 'line': line, 'fingerprint': _fingerprint(path, anchor),
-                          'nearby': sorted({_fingerprint(path, text) for text in around if text})})
+        annotated.append({**finding, 'file': path, 'line': line, 'fingerprint': _fingerprint(path, anchor)})
     return annotated
 
 

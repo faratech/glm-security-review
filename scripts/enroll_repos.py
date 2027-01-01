@@ -60,7 +60,7 @@ def read_names(path):
 
 def skip_reason(repo, enrolled, excluded):
     """Why a repository from `gh repo list` needs no setup, or None."""
-    if repo['name'] in enrolled:
+    if repo['id'] in enrolled:
         return 'already set up'
     if repo['name'] in excluded:
         return 'excluded'
@@ -86,7 +86,7 @@ def render_workflow(template, branch, sha):
 def set_up(slug, branch, workflow, key, author, enable_actions):
     if not gh_json('api', f'repos/{slug}/actions/permissions')['enabled']:
         if not enable_actions:
-            return 'skipped: Actions is off'
+            return None
     else:
         enable_actions = False
     gh('secret', 'set', 'ZAI_API_KEY', '--repo', slug, stdin=key)
@@ -105,7 +105,7 @@ def set_up(slug, branch, workflow, key, author, enable_actions):
         gh('api', '-X', 'PUT', f'repos/{slug}/contents/{WORKFLOW}', '--input', '-', stdin=json.dumps(body))
         result = 'added'
     if enable_actions:  # last, so nothing runs before the setup is complete
-        gh('api', '-X', 'PUT', f'repos/{slug}/actions/permissions', '-F', 'enabled=true', '-f', 'allowed_actions=all')
+        gh('api', '-X', 'PUT', f'repos/{slug}/actions/permissions', '-F', 'enabled=true')
         result += ', Actions turned on'
     return result
 
@@ -115,16 +115,19 @@ def main():
     parser.add_argument('--apply', action='store_true', help='make the changes')
     parser.add_argument('--enable-actions', action='store_true', help='turn Actions on where it is off')
     parser.add_argument('--only', nargs='+', metavar='NAME', help='limit to these repositories')
+    parser.add_argument('--public-only', action='store_true', help='leave private repositories alone')
     parser.add_argument('--sha', help=f'version of the action to pin (default: latest {ACTION_REPO} main)')
     args = parser.parse_args()
 
     user = gh_json('api', 'user')
     author = {'name': user['login'], 'email': f"{user['id']}+{user['login']}@users.noreply.github.com"}
     repos = gh_json('repo', 'list', user['login'], '--limit', '1000', '--json',
-                    'name,owner,isFork,isArchived,isEmpty,defaultBranchRef')
+                    'id,name,owner,visibility,isFork,isArchived,isEmpty,defaultBranchRef')
     enrolled = json.loads(STATE.read_text()) if STATE.exists() else {}
     excluded = read_names(CONFIG / 'exclude')
-    todo = [r for r in repos if (not args.only or r['name'] in args.only) and not skip_reason(r, enrolled, excluded)]
+    todo = [r for r in repos if (not args.only or r['name'] in args.only)
+            and (not args.public_only or r['visibility'] == 'PUBLIC')
+            and not skip_reason(r, enrolled, excluded)]
     if not todo:
         return 0
 
@@ -144,8 +147,9 @@ def main():
             failed = True
             result = f'FAILED: {error}'
         else:
-            # Skipped ones are remembered too: turning Actions on later is the owner's call to make
-            enrolled[name] = result
+            if result is None:
+                continue  # Actions is off. Say nothing, since scheduled runs would repeat it every time.
+            enrolled[repo['id']] = name
             STATE.parent.mkdir(parents=True, exist_ok=True)
             STATE.write_text(json.dumps(enrolled, indent=1, sort_keys=True))
         print(f'{name}: {result}', flush=True)

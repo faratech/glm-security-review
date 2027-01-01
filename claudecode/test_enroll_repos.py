@@ -15,7 +15,7 @@ SHA = 'a' * 40
 
 
 def repo(name='app', **extra):
-    return {'name': name, 'owner': {'login': 'me'}, 'isFork': False, 'isArchived': False, 'isEmpty': False, **extra}
+    return {'id': f'id-{name}', 'name': name, 'owner': {'login': 'me'}, 'isFork': False, 'isArchived': False, 'isEmpty': False, **extra}
 
 
 @pytest.mark.parametrize('extra,reason', [
@@ -26,7 +26,7 @@ def test_which_repos_are_set_up(extra, reason):
 
 
 def test_done_and_excluded_repos_are_left_alone():
-    assert enroll.skip_reason(repo(), {'app': 'added'}, set())
+    assert enroll.skip_reason(repo(), {'id-app': 'app'}, set())
     assert enroll.skip_reason(repo(), {}, {'app'})
 
 
@@ -60,7 +60,7 @@ def set_up(monkeypatch, fake, enable=False):
 
 def test_actions_off_changes_nothing_unless_asked(monkeypatch):
     fake = FakeGh(actions_on=False)
-    assert 'Actions is off' in set_up(monkeypatch, fake)
+    assert set_up(monkeypatch, fake) is None
     assert fake.writes() == []
 
 
@@ -69,6 +69,7 @@ def test_actions_is_turned_on_last(monkeypatch):
     set_up(monkeypatch, fake, enable=True)
     assert [w[0] for w in fake.writes()] == ['secret', 'api', 'api']
     assert 'enabled=true' in fake.writes()[-1]
+    assert not any('allowed_actions' in part for part in fake.writes()[-1])
 
 
 def test_key_is_passed_on_stdin_and_commit_skips_ci(monkeypatch):
