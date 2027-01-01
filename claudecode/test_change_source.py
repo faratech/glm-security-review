@@ -82,11 +82,12 @@ def test_local_diff_uses_merge_base(repo):
     assert "+v = 2" in local_diff(root, a, c)
 
 
-PR = {"merged_at": "2027-01-01", "base": {"ref": "main"}, "head": {"repo": {"full_name": "o/r"}}, "user": {"login": "me"}}
+PR = {"merged_at": "2027-01-01", "base": {"ref": "main"}, "head": {"sha": "h", "repo": {"full_name": "o/r"}}, "user": {"login": "me"}}
 
 
-def reviewed(*pulls_per_commit):
+def reviewed(*pulls_per_commit, succeeded=True):
     client = Mock()
+    client.review_succeeded.return_value = succeeded
     client.get_commit_pulls.side_effect = list(pulls_per_commit)
     return already_reviewed_in_prs(client, "o/r", [str(i) for i in range(len(pulls_per_commit))], "main")
 
@@ -106,7 +107,22 @@ def test_only_reviewed_prs_are_skipped(pulls, expected):
     assert reviewed(*pulls) is expected
 
 
+def test_merged_pr_whose_review_failed_is_not_skipped():
+    assert reviewed([PR], succeeded=False) is False
+
+
 def test_very_long_pushes_are_reviewed_without_lookups():
     client = Mock()
     assert already_reviewed_in_prs(client, "o/r", ["x"] * 500, "main") is False
     client.get_commit_pulls.assert_not_called()
+
+
+@pytest.mark.parametrize("rule", ["* -diff", "* binary"])
+def test_gitattributes_cannot_blank_the_diff(repo, rule):
+    root, (_, _, c) = repo
+    (root / ".gitattributes").write_text(f"{rule}\n")
+    (root / "backdoor.py").write_text("evil = 1\n")
+    git(root, "add", ".")
+    git(root, "commit", "-q", "-m", "hide")
+    change = load_push_change(root, c, git(root, "rev-parse", "HEAD"), "o/r", "me")
+    assert "+evil = 1" in change.diff and change.data["additions"] == 2

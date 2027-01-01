@@ -12,13 +12,14 @@ import tempfile
 import requests
 from typing import Dict, Any, List, Tuple, Optional
 from pathlib import Path
+from urllib.parse import quote
 import re
 import time 
 
 # Import existing components we can reuse
 from claudecode.prompts import get_security_audit_prompt
 from claudecode.findings_filter import FindingsFilter
-from claudecode.findings_output import annotate_findings, meets_threshold, redact_secrets, render_summary
+from claudecode.findings_output import annotate_findings, meets_threshold, redact_secrets, render_summary, resolve_in_repo
 from claudecode.change_source import ChangeSourceError, already_reviewed_in_prs, load_push_change, local_diff
 from claudecode.constants import (
     API_KEY_ENV,
@@ -68,12 +69,33 @@ class GitHubActionClient:
         # Changed files whose diff was left out for carrying a generated-code marker
         self.omitted_files: List[str] = []
     
+    def _get(self, path: str, accept: Optional[str] = None, **params):
+        headers = {**self.headers, 'Accept': accept} if accept else self.headers
+        response = requests.get(f"https://api.github.com/repos/{path}", headers=headers, params=params, timeout=30)
+        response.raise_for_status()
+        return response
+    
     def get_commit_pulls(self, repo_name: str, sha: str) -> List[Dict[str, Any]]:
         """List pull requests associated with a commit."""
-        response = requests.get(f"https://api.github.com/repos/{repo_name}/commits/{sha}/pulls",
-                                headers=self.headers, timeout=30)
-        response.raise_for_status()
-        return response.json()
+        return self._get(f"{repo_name}/commits/{sha}/pulls").json()
+    
+    def review_succeeded(self, repo_name: str, head_sha: str) -> bool:
+        """Whether this workflow completed successfully on a pull request's final commit."""
+        # GITHUB_WORKFLOW_REF looks like owner/repo/.github/workflows/file.yml@refs/heads/main
+        workflow = os.environ.get('GITHUB_WORKFLOW_REF', '').split('@')[0].removeprefix(f'{repo_name}/')
+        if not workflow:
+            return False
+        runs = self._get(f"{repo_name}/actions/runs", head_sha=head_sha, event='pull_request', per_page=100).json()
+        return any(r.get('path', '').split('@')[0] == workflow and r.get('conclusion') == 'success'
+                   for r in runs['workflow_runs'])
+    
+    def get_merge_base(self, repo_name: str, base: str, head: str) -> str:
+        """Merge base according to GitHub, which works even if the base commit isn't checked out."""
+        return self._get(f"{repo_name}/compare/{base}...{head}", per_page=1).json()['merge_base_commit']['sha']
+    
+    def get_file(self, repo_name: str, path: str, ref: str) -> str:
+        """Read a file as of a given commit."""
+        return self._get(f"{repo_name}/contents/{quote(path)}", 'application/vnd.github.raw+json', ref=ref).text
     
     def get_pr_data(self, repo_name: str, pr_number: int) -> Dict[str, Any]:
         """Get PR metadata and files from GitHub API.
@@ -345,19 +367,24 @@ class SimpleClaudeRunner:
         if not isinstance(text, str):
             return None
         
-        # The reply can quote code with braces, so look for the last object that holds findings
+        # The reply can quote code with braces, so collect every object that holds findings
         decoder = json.JSONDecoder()
-        report = None
+        reports = []
         position = text.find('{')
         while position != -1:
             try:
                 candidate, end = decoder.raw_decode(text, position)
                 if isinstance(candidate, dict) and 'findings' in candidate:
-                    report = candidate
+                    reports.append(candidate)
             except ValueError:
                 end = position + 1
             position = text.find('{', end)
-        if report is None:
+        # Code under review can contain a fake report. If reports disagree, or one is buried in
+        # something that isn't valid JSON, there's no telling which is real.
+        if not reports or any(r != reports[0] for r in reports):
+            return None
+        report = reports[0]
+        if text.count('"findings"') != json.dumps(report).count('"findings"') * len(reports):
             return None
         
         findings = report['findings']
@@ -433,14 +460,32 @@ def get_environment_config() -> Tuple[str, int]:
     return repo_name, pr_number
 
 
-def load_instructions(path: str, repo_dir: Path) -> Optional[str]:
-    """Read a custom instructions file, relative to the repository under review."""
+def load_instructions(path: str, repo_dir: Path, client: GitHubActionClient, repo_name: str,
+                      base_sha: Optional[str]) -> Optional[str]:
+    """Read a custom instructions file from the repository.
+    
+    These instructions are trusted, so a pull request must not supply its own: with base_sha set,
+    the file is read from the base branch instead of the checkout.
+    """
     if not path:
         return None
     try:
-        return (Path(repo_dir) / path).read_text(encoding='utf-8')
-    except OSError as e:
-        raise ConfigurationError(f'Cannot read instructions file {path}: {e.strerror}')
+        if base_sha:
+            return client.get_file(repo_name, path, base_sha)
+        return resolve_in_repo(repo_dir, path).read_text(encoding='utf-8')
+    except (OSError, ValueError, requests.RequestException) as e:
+        where = 'on the base branch' if base_sha else 'in the repository'
+        raise ConfigurationError(f'Cannot read instructions file {path} {where}: {e}')
+
+
+def make_scan_copy(repo_dir: Path, target: Path) -> Path:
+    """Copy tracked files somewhere without .git, whose config may hold a checkout token."""
+    if not (Path(repo_dir) / '.git').exists():
+        return repo_dir
+    # Not git archive: a repository can hide files from that with export-ignore
+    subprocess.run(['git', 'checkout-index', '--all', f'--prefix={target}/'], cwd=repo_dir,
+                   check=True, capture_output=True, timeout=300)
+    return target
 
 
 def initialize_clients() -> Tuple[GitHubActionClient, SimpleClaudeRunner]:
@@ -624,7 +669,8 @@ def load_change(client: GitHubActionClient, repo_dir: Path) -> Tuple[Dict[str, A
         # GitHub refuses to render very large diffs
         if e.response is None or e.response.status_code != 406:
             raise
-        diff = local_diff(repo_dir, data['base']['sha'], data['head']['sha'])
+        head = data['head']['sha']
+        diff = local_diff(repo_dir, client.get_merge_base(repo_name, data['base']['sha'], head), head)
         return data, client._filter_generated_files(diff), [], None
 
 
@@ -640,11 +686,11 @@ def main():
             if not os.environ.get('PUSH_AFTER') or not repo_name:
                 repo_name, _ = get_environment_config()
             meets_threshold([], fail_on)
-            custom_filtering_instructions = load_instructions(
-                os.environ.get('FALSE_POSITIVE_FILTERING_INSTRUCTIONS', ''), repo_dir)
-            custom_scan_instructions = load_instructions(
-                os.environ.get('CUSTOM_SECURITY_SCAN_INSTRUCTIONS', ''), repo_dir)
             github_client, claude_runner = initialize_clients()
+            custom_filtering_instructions, custom_scan_instructions = (
+                load_instructions(os.environ.get(name, ''), repo_dir, github_client, repo_name,
+                                  os.environ.get('PR_BASE_SHA'))
+                for name in ('FALSE_POSITIVE_FILTERING_INSTRUCTIONS', 'CUSTOM_SECURITY_SCAN_INSTRUCTIONS'))
             findings_filter = initialize_findings_filter(custom_filtering_instructions)
         except ValueError as e:
             finish({'error': str(e)}, EXIT_CONFIGURATION_ERROR)
@@ -669,6 +715,11 @@ def main():
         if isinstance(omitted, list) and omitted:
             notes.append(f'The diff of {len(omitted)} file(s) marked as generated was not reviewed: '
                          + ', '.join(omitted[:20]))
+        
+        # From here on, the model and the filter only see a copy without .git
+        scan_copy = tempfile.TemporaryDirectory()
+        repo_dir = make_scan_copy(repo_dir, Path(scan_copy.name))
+        os.environ['REPO_PATH'] = str(repo_dir)
         
         # Run the audit, leaving the diff out if it can't fit
         def audit(include_diff: bool):

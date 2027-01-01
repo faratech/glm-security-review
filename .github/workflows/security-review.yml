@@ -16,9 +16,10 @@ permissions: {}
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
+      actions: read           # to confirm a merged PR was really reviewed
       pull-requests: write
       issues: write           # private repositories: push findings become an issue
       security-events: write  # public repositories: push findings become code scanning alerts

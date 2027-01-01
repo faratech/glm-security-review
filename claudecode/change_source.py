@@ -51,7 +51,8 @@ def _check_sha(value: str) -> str:
 
 
 def _diff(repo_dir: Path, start: str, end: str, *options: str) -> str:
-    return _git(repo_dir, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', *options, start, end, '--')
+    # Attributes come from an empty tree: a pushed .gitattributes could otherwise mark code as binary
+    return _git(repo_dir, f'--attr-source={EMPTY_TREE}', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', *options, start, end, '--')
 
 
 def local_diff(repo_dir: Path, base: str, head: str) -> str:
@@ -99,7 +100,7 @@ def load_push_change(repo_dir: Path, before: str, after: str, repo_name: str, us
 
 
 def already_reviewed_in_prs(client, repo_name: str, commits: List[str], branch: str) -> bool:
-    """True only if every commit came from a merged PR that this action would have reviewed.
+    """True only if every commit came from a merged PR whose review finished successfully.
 
     Any doubt returns False: reviewing twice is cheaper than never reviewing.
     """
@@ -110,7 +111,8 @@ def already_reviewed_in_prs(client, repo_name: str, commits: List[str], branch: 
         head_repo = pull['head'].get('repo') or {}
         return bool(pull.get('merged_at') and pull['base']['ref'] == branch
                     and head_repo.get('full_name') == repo_name
-                    and pull['user']['login'] != 'dependabot[bot]')
+                    and pull['user']['login'] != 'dependabot[bot]'
+                    and client.review_succeeded(repo_name, pull['head']['sha']))
 
     try:
         return all(any(was_reviewed(p) for p in client.get_commit_pulls(repo_name, sha)) for sha in commits)

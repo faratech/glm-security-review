@@ -20,7 +20,7 @@ Keep `fetch-depth: 0` and `persist-credentials: false` on the checkout. Push rev
 | Pull request, and each later push to it | The whole PR diff | Inline comments. Findings already posted aren't repeated. |
 | Push to main, private repository | The pushed commits | One issue per push, leaving out findings already in an open or closed issue |
 | Push to main, public repository | The pushed commits | Code scanning alerts, visible only to people with write access |
-| Push made up only of merged PRs from this repository | Nothing | Already reviewed in the PR |
+| Push made up only of merged PRs whose review succeeded | Nothing | Already reviewed in the PR |
 | PR from a fork, or from Dependabot | Nothing | The job says it was skipped. The change is reviewed once it's merged. |
 
 **Findings don't fail the check by default.** Set `fail-on-severity` to change that. **A review that doesn't complete always fails the check**, so a timeout or API error never looks like a clean result.
@@ -39,7 +39,7 @@ Code scanning alerts from this action don't close themselves when the code is fi
 | `report-push` | `true` | Report push findings as issues or code scanning alerts |
 | `upload-results` | `true` | Upload results as an artifact. Never done for pushes to public repositories. |
 | `exclude-directories` | | Comma-separated directories to skip |
-| `timeout-minutes` | `20` | Time limit for the analysis, retries included |
+| `timeout-minutes` | `30` | Time limit for the analysis, retries included |
 | `false-positive-filtering-instructions` | | File in your repository. See [docs](docs/custom-filtering-instructions.md). |
 | `custom-security-scan-instructions` | | File in your repository. See [docs](docs/custom-security-scan-instructions.md). |
 
@@ -51,7 +51,8 @@ The code under review is treated as untrusted:
 
 - The model gets only file reading and search, confined to the checkout. It has no shell, network or write access.
 - Settings, hooks, MCP servers and `CLAUDE.md` files in the repository are ignored.
-- The model's process gets the Z.ai key but no GitHub token.
+- The model's process gets the Z.ai key but no GitHub token, and sees a copy of the files without `.git`.
+- Custom instruction files are read from the base branch, so a PR can't change its own review.
 - Images, HTML and mentions in model output are neutralized before posting.
 
 **This doesn't make it immune to prompt injection.** Code can still try to persuade the model not to report something. Treat a clean review as one signal, not as approval.

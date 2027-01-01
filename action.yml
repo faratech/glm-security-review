@@ -45,7 +45,7 @@ inputs:
   timeout-minutes:
     description: 'Time limit for the analysis in minutes, retries included'
     required: false
-    default: '20'
+    default: '30'
 
   false-positive-filtering-instructions:
     description: 'Path in the repository to a custom false positive filtering instructions file'
@@ -151,6 +151,7 @@ runs:
         CLAUDE_MODEL: ${{ inputs.model }}
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PUSH_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         PUSH_AFTER: ${{ github.event_name == 'push' && github.event.after || '' }}
         PUSH_BRANCH: ${{ github.ref_name }}
