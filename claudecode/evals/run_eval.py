@@ -83,8 +83,8 @@ def main():
     os.environ['EVAL_MODE'] = '1'
     
     # Check for required environment variables
-    if not os.environ.get('ANTHROPIC_API_KEY'):
-        print("Error: ANTHROPIC_API_KEY environment variable is not set")
+    if not os.environ.get('ZAI_API_KEY'):
+        print("Error: ZAI_API_KEY environment variable is not set")
         print("Please set it before running the evaluation")
         sys.exit(1)
     

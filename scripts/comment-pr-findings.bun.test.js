@@ -55,6 +55,7 @@ describe('comment-pr-findings.js', () => {
   afterEach(() => {
     // Restore environment
     process.env = originalEnv;
+    mock.restore();
     
     // Clear module cache to allow re-running the script
     delete require.cache[require.resolve('./comment-pr-findings.js')];
@@ -81,13 +82,16 @@ describe('comment-pr-findings.js', () => {
           return JSON.stringify(mockEventData);
         }
         if (path === 'findings.json') {
-          return '[]'; // Empty findings to exit early
+          return '[{"file":"a.py","line":1}]';
         }
       });
 
-      await import('./comment-pr-findings.js');
+      spawnSyncSpy.mockReturnValue({ status: 0, stdout: '[]', stderr: '' });
+
+      await require('./comment-pr-findings.js').run();
       
       expect(readFileSyncSpy).toHaveBeenCalledWith(expect.stringContaining('github-event.json'), 'utf8');
+      expect(spawnSyncSpy.mock.calls[0][1][1]).toContain('/repos/owner/repo/pulls/123/');
     });
   });
 
@@ -109,7 +113,7 @@ describe('comment-pr-findings.js', () => {
         throw new Error('Unexpected file read: ' + path);
       });
 
-      await import('./comment-pr-findings.js');
+      await require('./comment-pr-findings.js').run();
       
       expect(consoleLogSpy).toHaveBeenCalledWith('Could not read findings file');
       expect(spawnSyncSpy).not.toHaveBeenCalled();
@@ -118,7 +122,7 @@ describe('comment-pr-findings.js', () => {
     test('should exit early when findings array is empty', async () => {
       readFileSyncSpy.mockReturnValue('[]');
 
-      await import('./comment-pr-findings.js');
+      await require('./comment-pr-findings.js').run();
       
       expect(spawnSyncSpy).not.toHaveBeenCalled();
     });
@@ -182,7 +186,7 @@ describe('comment-pr-findings.js', () => {
         return { status: 0, stdout: '{}', stderr: '' };
       });
 
-      await import('./comment-pr-findings.js');
+      await require('./comment-pr-findings.js').run();
 
       // Verify API calls were made
       expect(spawnSyncSpy).toHaveBeenCalledWith('gh', expect.arrayContaining(['api', expect.stringContaining('/pulls/123/files')]), expect.any(Object));
@@ -226,7 +230,7 @@ describe('comment-pr-findings.js', () => {
           const method = args[args.indexOf('--method') + 1] || 'GET';
           
           if (endpoint.includes('/pulls/123/files')) {
-            return { status: 0, stdout: JSON.stringify([{ filename: 'test.py' }]), stderr: '' };
+            return { status: 0, stdout: JSON.stringify([{ filename: 'test.py', patch: '@@ -1,1 +1,1 @@' }]), stderr: '' };
           }
           if (endpoint.includes('/contents/test.py')) {
             return { status: 0, stdout: JSON.stringify({
@@ -247,7 +251,7 @@ describe('comment-pr-findings.js', () => {
         return { status: 0, stdout: '{}', stderr: '' };
       });
 
-      await import('./comment-pr-findings.js')
+      await require('./comment-pr-findings.js').run()
       expect(capturedReviewData).toBeDefined();
       expect(capturedReviewData.comments[0].body).toContain('🤖 **Security Issue: Insecure pickle loads**');
     });
@@ -282,7 +286,7 @@ describe('comment-pr-findings.js', () => {
           const method = args[args.indexOf('--method') + 1] || 'GET';
           
           if (endpoint.includes('/pulls/123/files')) {
-            return { status: 0, stdout: JSON.stringify([{ filename: 'config.py' }]), stderr: '' };
+            return { status: 0, stdout: JSON.stringify([{ filename: 'config.py', patch: '@@ -1,1 +1,1 @@' }]), stderr: '' };
           }
           if (endpoint.includes('/contents/config.py')) {
             return { status: 0, stdout: JSON.stringify({
@@ -303,7 +307,7 @@ describe('comment-pr-findings.js', () => {
         return { status: 0, stdout: '{}', stderr: '' };
       });
 
-      await import('./comment-pr-findings.js')
+      await require('./comment-pr-findings.js').run()
       expect(capturedReviewData).toBeDefined();
       expect(capturedReviewData.comments[0].body).toContain('🤖 **Security Issue: Unsafe YAML deserialization**');
     });
@@ -338,7 +342,7 @@ describe('comment-pr-findings.js', () => {
           const method = args[args.indexOf('--method') + 1] || 'GET';
           
           if (endpoint.includes('/pulls/123/files')) {
-            return { status: 0, stdout: JSON.stringify([{ filename: 'test.py' }]), stderr: '' };
+            return { status: 0, stdout: JSON.stringify([{ filename: 'test.py', patch: '@@ -1,1 +1,1 @@' }]), stderr: '' };
           }
           if (endpoint.includes('/contents/test.py')) {
             return { status: 0, stdout: JSON.stringify({
@@ -359,7 +363,7 @@ describe('comment-pr-findings.js', () => {
         return { status: 0, stdout: '{}', stderr: '' };
       });
 
-      await import('./comment-pr-findings.js')
+      await require('./comment-pr-findings.js').run()
       expect(capturedReviewData).toBeDefined();
       expect(capturedReviewData.comments[0].body).toContain('🤖 **Security Issue: Insecure pickle loads**');
     });
@@ -422,7 +426,7 @@ describe('comment-pr-findings.js', () => {
         return { status: 0, stdout: '{}', stderr: '' };
       });
 
-      await import('./comment-pr-findings.js');
+      await require('./comment-pr-findings.js').run();
       
       expect(capturedReviewData).toBeDefined();
       expect(capturedReviewData.comments).toHaveLength(8); // Should process all 8 findings
@@ -483,7 +487,7 @@ describe('comment-pr-findings.js', () => {
         return { status: 0, stdout: '{}', stderr: '' };
       });
 
-      await import('./comment-pr-findings.js');
+      await require('./comment-pr-findings.js').run();
       
       expect(capturedReviewData).toBeDefined();
       expect(capturedReviewData.comments).toHaveLength(1);
@@ -492,7 +496,7 @@ describe('comment-pr-findings.js', () => {
       expect(comment.body).toContain('🤖 **Security Issue:');
       expect(comment.body).toContain('**Severity:** HIGH');
       expect(comment.body).toContain('**Category:** security_issue');
-      expect(comment.body).toContain('**Tool:** ClaudeCode AI Security Analysis');
+      expect(comment.body).toContain('**Tool:** GLM Security Review');
       expect(consoleLogSpy).toHaveBeenCalledWith('Created review with 1 inline comments');
     });
   });
@@ -527,13 +531,13 @@ describe('comment-pr-findings.js', () => {
         return { status: 0, stdout: '{}', stderr: '' };
       });
 
-      await import('./comment-pr-findings.js')
+      await require('./comment-pr-findings.js').run()
 
       expect(consoleErrorSpy).toHaveBeenCalledWith('Failed to comment on PR:', expect.any(Error));
       expect(processExitSpy).toHaveBeenCalledWith(1);
     });
 
-    test('should skip files not in PR diff', async () => {
+    test('should report files not in PR diff in the review body', async () => {
       const mockFindings = [{
         path: 'not-in-diff.py',
         start: { line: 10 },
@@ -552,20 +556,22 @@ describe('comment-pr-findings.js', () => {
         }
       });
 
+      let review;
       spawnSyncSpy.mockImplementation((cmd, args, options) => {
         if (cmd === 'gh' && args.includes('api')) {
           const endpoint = args[1];
           if (endpoint.includes('/pulls/123/files')) {
             return { status: 0, stdout: JSON.stringify([{ filename: 'other-file.py' }]), stderr: '' };
           }
+          if (args.includes('POST')) review = JSON.parse(options.input);
           return { status: 0, stdout: '{}', stderr: '' };
         }
         return { status: 0, stdout: '{}', stderr: '' };
       });
 
-      await import('./comment-pr-findings.js');
-      expect(consoleLogSpy).toHaveBeenCalledWith('File not-in-diff.py not in PR diff, skipping');
-      expect(consoleLogSpy).toHaveBeenCalledWith('No findings to comment on PR diff');
+      await require('./comment-pr-findings.js').run();
+      expect(review.comments).toHaveLength(0);
+      expect(review.body).toContain('not-in-diff.py:10');
     });
   });
 });

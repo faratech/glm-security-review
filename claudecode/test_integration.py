@@ -15,7 +15,7 @@ class TestClaudeCodeAudit:
         monkeypatch.setenv('GITHUB_REPOSITORY', 'test/repo')
         monkeypatch.setenv('PR_NUMBER', '123')
         monkeypatch.setenv('GITHUB_TOKEN', 'mock-token')
-        monkeypatch.setenv('ANTHROPIC_API_KEY', 'mock-api-key')
+        monkeypatch.setenv('ZAI_API_KEY', 'mock-api-key')
     
     def test_missing_environment_variables(self, monkeypatch, capsys):
         """Test behavior with missing environment variables."""
@@ -59,25 +59,25 @@ class TestClaudeCodeAudit:
 class TestEnvironmentSetup:
     """Test environment setup and configuration."""
     
-    def test_anthropic_api_key_handling(self, monkeypatch):
-        """Test handling of Anthropic API key."""
+    def test_api_key_handling(self, monkeypatch):
+        """Test handling of the Z.ai API key."""
         from claudecode.github_action_audit import SimpleClaudeRunner
         
         runner = SimpleClaudeRunner()
         
         # Test with API key set
-        monkeypatch.setenv('ANTHROPIC_API_KEY', 'test-key')
+        monkeypatch.setenv('ZAI_API_KEY', 'test-key')
         valid, error = runner.validate_claude_available()
         # Note: This will fail if claude CLI is not installed, which is OK
         if not valid and 'not installed' in error:
             pytest.fail("Claude CLI not installed")
         
         # Test without API key
-        monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+        monkeypatch.delenv('ZAI_API_KEY', raising=False)
         valid, error = runner.validate_claude_available()
         if 'not installed' not in error:
             assert not valid
-            assert 'ANTHROPIC_API_KEY' in error
+            assert 'ZAI_API_KEY' in error
 
 
 class TestFilteringIntegration:

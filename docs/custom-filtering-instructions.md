@@ -1,6 +1,6 @@
 # Custom False Positive Filtering Instructions
 
-The Claude Code Security Reviewer Action supports custom false positive filtering instructions, allowing you to tailor the security analysis to your specific environment and requirements.
+The GLM Security Review action supports custom false positive filtering instructions, allowing you to tailor the security analysis to your specific environment and requirements.
 
 ## Overview
 
@@ -12,7 +12,7 @@ By default, the SAST action includes a comprehensive set of exclusions and crite
 2. Reference it in your workflow:
 
 ```yaml
-- uses: anthropics/claude-code-security-review@main
+- uses: faratech/glm-security-review@<commit-sha>
   with:
     false-positive-filtering-instructions: .github/false-positive-filtering.txt
 ```

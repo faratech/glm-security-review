@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from pathlib import Path
 
 from claudecode.github_action_audit import SimpleClaudeRunner
-from claudecode.constants import DEFAULT_CLAUDE_MODEL
+from claudecode.constants import DEFAULT_CLAUDE_MODEL, cli_model_name
 
 
 class TestSimpleClaudeRunner:
@@ -33,7 +33,7 @@ class TestSimpleClaudeRunner:
             stderr=''
         )
         
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             runner = SimpleClaudeRunner()
             success, error = runner.validate_claude_available()
         
@@ -57,14 +57,14 @@ class TestSimpleClaudeRunner:
         
         # Remove API key
         env = os.environ.copy()
-        env.pop('ANTHROPIC_API_KEY', None)
+        env.pop('ZAI_API_KEY', None)
         
         with patch.dict(os.environ, env, clear=True):
             runner = SimpleClaudeRunner()
             success, error = runner.validate_claude_available()
         
         assert success is False
-        assert 'ANTHROPIC_API_KEY environment variable is not set' in error
+        assert 'ZAI_API_KEY environment variable is not set' in error
     
     @patch('subprocess.run')
     def test_validate_claude_available_not_installed(self, mock_run):
@@ -164,10 +164,11 @@ class TestSimpleClaudeRunner:
         mock_run.assert_called_once()
         call_args = mock_run.call_args
         assert call_args[0][0] == [
-            'claude',
+            'claude', '--print',
             '--output-format', 'json',
-            '--model', DEFAULT_CLAUDE_MODEL,
-            '--disallowed-tools', 'Bash(ps:*)'
+            '--model', cli_model_name(DEFAULT_CLAUDE_MODEL),
+            '--restricted', '--safe-mode', '--strict-mcp-config', '--no-session-persistence',
+            '--tools', 'Read,Grep,Glob',
         ]
         assert call_args[1]['input'] == 'test prompt'
         assert call_args[1]['cwd'] == Path('/tmp/test')
@@ -177,7 +178,7 @@ class TestSimpleClaudeRunner:
         """Test warning for large prompts."""
         mock_run.return_value = Mock(
             returncode=0,
-            stdout='{"findings": []}',
+            stdout=json.dumps({"result": '{"findings": []}'}),
             stderr=''
         )
         
@@ -201,7 +202,7 @@ class TestSimpleClaudeRunner:
         # First call fails, second succeeds
         mock_run.side_effect = [
             Mock(returncode=1, stdout='', stderr='Temporary error'),
-            Mock(returncode=0, stdout='{"findings": []}', stderr='')
+            Mock(returncode=0, stdout=json.dumps({"result": '{"findings": []}'}), stderr='')
         ]
         
         runner = SimpleClaudeRunner()
@@ -296,7 +297,7 @@ class TestSimpleClaudeRunner:
         claude_output = {
             "result": json.dumps({
                 "findings": [
-                    {"file": "test.py", "line": 10, "severity": "HIGH"}
+                    {"file": "test.py", "line": 10, "severity": "HIGH", "description": "Issue"}
                 ]
             })
         }
@@ -309,7 +310,7 @@ class TestSimpleClaudeRunner:
         """Test that direct findings format was removed - only wrapped format is supported."""
         runner = SimpleClaudeRunner()
         
-        # Direct format (without 'result' wrapper) should return empty
+        # Direct format (without 'result' wrapper) is rejected
         claude_output = {
             "findings": [
                 {"file": "main.py", "line": 20, "severity": "MEDIUM"}
@@ -323,9 +324,8 @@ class TestSimpleClaudeRunner:
         }
         
         result = runner._extract_security_findings(claude_output)
-        # Should return empty structure since direct format is not supported
-        assert len(result['findings']) == 0
-        assert result['analysis_summary']['review_completed'] is False
+        # Not a completed review, so it must not look like a clean one
+        assert result is None
     
     def test_extract_security_findings_text_fallback(self):
         """Test that text fallback was removed - only JSON is supported."""
@@ -336,20 +336,16 @@ class TestSimpleClaudeRunner:
             "result": "Found SQL injection vulnerability in database.py line 45"
         }
         
-        # Should return empty findings since we don't parse text anymore
-        result = runner._extract_security_findings(claude_output)
-        assert len(result['findings']) == 0
-        assert result['analysis_summary']['review_completed'] is False
+        # Prose is not a completed review, so it must not look like a clean one
+        assert runner._extract_security_findings(claude_output) is None
     
     def test_extract_security_findings_empty(self):
-        """Test extraction with no findings."""
+        """Test that output without a findings report is rejected."""
         runner = SimpleClaudeRunner()
         
         # Various empty formats
         for output in [None, {}, {"result": ""}, {"other": "data"}]:
-            result = runner._extract_security_findings(output)
-            assert result['findings'] == []
-            assert result['analysis_summary']['review_completed'] is False
+            assert runner._extract_security_findings(output) is None
     
     def test_create_findings_from_text(self):
         """Test that _create_findings_from_text was removed."""

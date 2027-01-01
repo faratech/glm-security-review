@@ -4,7 +4,7 @@ This directory contains a tool for evaluating the SAST (Static Application Secur
 
 ## Overview
 
-The evaluation tool allows you to run the Claude Code Security Reviewer on any GitHub PR to analyze its security findings. This is useful for:
+The evaluation tool allows you to run the GLM Security Review on any GitHub PR to analyze its security findings. This is useful for:
 - Testing the tool on specific PRs
 - Evaluating performance and accuracy
 - Debugging security analysis issues
@@ -15,7 +15,7 @@ The evaluation tool allows you to run the Claude Code Security Reviewer on any G
 - Git 2.20+ (for worktree support)
 - GitHub CLI (`gh`) for API access
 - Environment variables:
-  - `ANTHROPIC_API_KEY`: Required for Claude API access
+  - `ZAI_API_KEY`: Required for GLM API access
   - `GITHUB_TOKEN`: Recommended for GitHub API rate limits
 
 ## Usage

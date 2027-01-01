@@ -10,6 +10,7 @@ from typing import Dict, Any, Optional, Tuple, List
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
+from ..constants import EXIT_FINDINGS, EXIT_SUCCESS
 from ..json_parser import parse_json_with_fallbacks
 
 # Timeout constants (in seconds)
@@ -70,10 +71,10 @@ class EvaluationEngine:
         Path(self.work_dir).mkdir(parents=True, exist_ok=True)
         
         self.verbose = verbose
-        self.claude_api_key = os.environ.get('ANTHROPIC_API_KEY', '')
+        self.claude_api_key = os.environ.get('ZAI_API_KEY', '')
         
         if not self.claude_api_key:
-            raise ValueError("ANTHROPIC_API_KEY environment variable required")
+            raise ValueError("ZAI_API_KEY environment variable required")
         
         # Repository locks for concurrent access
         self._repo_locks: Dict[str, threading.Lock] = {}
@@ -407,7 +408,7 @@ class EvaluationEngine:
         env = os.environ.copy()
         env['GITHUB_REPOSITORY'] = test_case.repo_name
         env['PR_NUMBER'] = str(test_case.pr_number)
-        env['ANTHROPIC_API_KEY'] = self.claude_api_key
+        env['ZAI_API_KEY'] = self.claude_api_key
         if self.github_token:
             env['GITHUB_TOKEN'] = self.github_token
         env['EVAL_MODE'] = '1'  # Enable eval mode
@@ -447,9 +448,11 @@ class EvaluationEngine:
                     return False, output, None, f"Exit code {result.returncode}: {error_output[:200]}"
                 return False, output, None, "Invalid JSON output"
             
-            # If we got valid JSON output, we consider it successful even with exit code 1
-            # (exit code 1 means high-severity findings were found)
-            if result.returncode not in [0, 1]:
+            if parsed_results.get('error'):
+                return False, output, None, f"Audit error: {parsed_results['error'][:200]}"
+            
+            # EXIT_FINDINGS means the scan worked and findings reached fail-on-severity
+            if result.returncode not in [EXIT_SUCCESS, EXIT_FINDINGS]:
                 error_output = result.stderr or output
                 self.log(f"SAST audit failed with unexpected return code {result.returncode}")
                 self.log(f"Error output: {error_output[:500]}...")
