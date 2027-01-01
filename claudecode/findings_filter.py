@@ -131,7 +131,8 @@ class HardExclusionRules:
                 return "Regex injection finding (not applicable)"
         
         # Check memory safety patterns - exclude if NOT in C/C++ files
-        c_cpp_extensions = {'.c', '.cc', '.cpp', '.h'}
+        # Rust is included for unsafe blocks and FFI; the LLM filter drops safe-Rust claims
+        c_cpp_extensions = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.rs'}
         file_ext = ''
         if '.' in file_path:
             file_ext = f".{file_path.lower().split('.')[-1]}"
@@ -178,20 +179,16 @@ class FindingsFilter:
         
         # Initialize Claude client if filtering is enabled
         self.claude_client = None
+        self.filter_unavailable = False
         if self.use_claude_filtering:
             try:
                 self.claude_client = ClaudeAPIClient(
                     model=model,
                     api_key=api_key
                 )
-                # Validate API access
-                valid, error = self.claude_client.validate_api_access()
-                if not valid:
-                    logger.warning(f"Claude API validation failed: {error}")
-                    self.claude_client = None
-                    self.use_claude_filtering = False
             except Exception as e:
                 logger.error(f"Failed to initialize Claude client: {str(e)}")
+                self.filter_unavailable = True
                 self.use_claude_filtering = False
     
     def filter_findings(self, 
@@ -255,6 +252,7 @@ class FindingsFilter:
         # Step 2: Apply Claude API filtering if enabled
         findings_after_claude = []
         excluded_claude = []
+        filter_failures = 0
         
         if self.use_claude_filtering and self.claude_client and findings_after_hard:
             # Process findings individually
@@ -296,6 +294,7 @@ class FindingsFilter:
                         stats.kept_findings += 1
                 else:
                     # Claude API call failed for this finding - keep it with warning
+                    filter_failures += 1
                     logger.warning(f"Claude API call failed for finding {orig_idx}: {error_msg}")
                     enriched_finding = finding.copy()
                     enriched_finding['_filter_metadata'] = {
@@ -306,6 +305,7 @@ class FindingsFilter:
                     stats.kept_findings += 1
         else:
             # Claude filtering disabled or no client - keep all findings from hard filter
+            filter_failures = len(findings_after_hard) if self.filter_unavailable else 0
             for orig_idx, finding in findings_after_hard:
                 enriched_finding = finding.copy()
                 enriched_finding['_filter_metadata'] = {
@@ -333,6 +333,7 @@ class FindingsFilter:
                 "claude_excluded": stats.claude_excluded,
                 "exclusion_breakdown": stats.exclusion_breakdown,
                 "average_confidence": sum(stats.confidence_scores) / len(stats.confidence_scores) if stats.confidence_scores else None,
+                "filter_failures": filter_failures,
                 "runtime_seconds": stats.runtime_seconds
             }
         }

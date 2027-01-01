@@ -294,9 +294,8 @@ class TestGitHubAPIIntegration:
                 client.get_pr_data('owner/repo', 123)
     
     @patch('requests.get')
-    def test_pagination_not_needed_for_pr_files(self, mock_get):
-        """Test that PR files endpoint returns all files without pagination."""
-        # GitHub API returns up to 3000 files per PR without pagination
+    def test_exactly_one_full_page_of_files(self, mock_get):
+        """Test that a full page is followed by a check for more."""
         large_file_list = [
             {
                 'filename': f'file{i}.py',
@@ -328,7 +327,7 @@ class TestGitHubAPIIntegration:
         files_response = Mock()
         files_response.json.return_value = large_file_list
         
-        mock_get.side_effect = [pr_response, files_response]
+        mock_get.side_effect = [pr_response, files_response, Mock(**{'json.return_value': []})]
         
         with patch.dict(os.environ, {'GITHUB_TOKEN': 'test-token'}):
             client = GitHubActionClient()

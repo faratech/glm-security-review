@@ -1,6 +1,6 @@
 # Custom Security Scan Instructions
 
-The Claude Code Security Reviewer Action supports custom security scan instructions, allowing you to add organization-specific vulnerability categories to the security audit.
+The GLM Security Review action supports custom security scan instructions, allowing you to add organization-specific vulnerability categories to the security audit.
 
 ## Overview
 
@@ -18,7 +18,7 @@ The `custom-security-scan-instructions` input allows you to extend the security 
 2. Reference it in your workflow:
 
 ```yaml
-- uses: anthropics/claude-code-security-review@main
+- uses: faratech/glm-security-review@<commit-sha>
   with:
     custom-security-scan-instructions: .github/custom-security-categories.txt
 ```

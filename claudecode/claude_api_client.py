@@ -1,4 +1,4 @@
-"""Claude API client for direct Anthropic API calls."""
+"""API client for direct GLM calls through Z.ai's Anthropic-compatible endpoint."""
 
 import os
 import json
@@ -9,9 +9,10 @@ from pathlib import Path
 from anthropic import Anthropic
 
 from claudecode.constants import (
-    DEFAULT_CLAUDE_MODEL, DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RETRIES,
+    API_KEY_ENV, DEFAULT_BASE_URL, DEFAULT_CLAUDE_MODEL, DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_RETRIES,
     RATE_LIMIT_BACKOFF_MAX, PROMPT_TOKEN_LIMIT,
 )
+from claudecode.findings_output import resolve_in_repo
 from claudecode.json_parser import parse_json_with_fallbacks
 from claudecode.logger import get_logger
 
@@ -30,7 +31,7 @@ class ClaudeAPIClient:
         
         Args:
             model: Claude model to use
-            api_key: Anthropic API key (if None, reads from ANTHROPIC_API_KEY env var)
+            api_key: Z.ai API key (if None, reads from ZAI_API_KEY env var)
             timeout_seconds: Request timeout in seconds
             max_retries: Maximum retry attempts for API calls
         """
@@ -39,37 +40,19 @@ class ClaudeAPIClient:
         self.max_retries = max_retries or DEFAULT_MAX_RETRIES
         
         # Get API key from environment or parameter
-        self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+        self.api_key = api_key or os.environ.get(API_KEY_ENV)
         if not self.api_key:
             raise ValueError(
-                "No Anthropic API key found. Please set ANTHROPIC_API_KEY environment variable "
+                f"No Z.ai API key found. Please set {API_KEY_ENV} environment variable "
                 "or provide api_key parameter."
             )
         
         # Initialize Anthropic client
-        self.client = Anthropic(api_key=self.api_key)
+        # call_with_retry does the retrying, so the SDK must not multiply it.
+        self.client = Anthropic(api_key=None, auth_token=self.api_key, base_url=DEFAULT_BASE_URL, max_retries=0)
+        # The SDK falls back to ANTHROPIC_API_KEY, which must never be sent to Z.ai
+        self.client.api_key = None
         logger.info("Claude API client initialized successfully")
-    
-    def validate_api_access(self) -> Tuple[bool, str]:
-        """Validate that API access is working.
-        
-        Returns:
-            Tuple of (success, error_message)
-        """
-        try:
-            # Simple test call to verify API access
-            self.client.messages.create(
-                model=self.model,
-                max_tokens=10,
-                messages=[{"role": "user", "content": "Hello"}],
-                timeout=10
-            )
-            logger.info("Claude API access validated successfully")
-            return True, ""
-        except Exception as e:
-            error_msg = str(e)
-            logger.error(f"Claude API validation failed: {error_msg}")
-            return False, f"API validation failed: {error_msg}"
     
     def call_with_retry(self, 
                        prompt: str,
@@ -123,6 +106,8 @@ class ClaudeAPIClient:
             except Exception as e:
                 error_msg = str(e)
                 last_error = error_msg
+                if getattr(e, 'status_code', None) in (400, 401, 403, 404):
+                    return False, "", f"API call failed: {error_msg}"
                 logger.error(f"Claude API call failed: {error_msg}")
                 
                 # Check if it's a rate limit error
@@ -250,7 +235,7 @@ File Content ({file_path}): Error reading file - {error}
 7. A lack of hardening measures. Code is not expected to implement all security best practices, just avoid obvious vulnerabilities.
 8. Race conditions or timing attacks that are theoretical rather than practical issues. Only report a race condition if it is extremely problematic.
 9. Vulnerabilities related to outdated third-party libraries. These are managed separately and should not be reported here.
-10. Memory safety issues such as buffer overflows or use-after-free-vulnerabilities are impossible in rust. Do not report memory safety issues in rust code.
+10. Memory safety issues such as buffer overflows or use-after-free-vulnerabilities are impossible in safe rust. Exclude them in safe rust code, but keep them where unsafe blocks, unsafe functions or FFI are involved.
 11. Files that are only unit tests or only used as part of running tests.
 12. Log spoofing concerns. Outputing un-sanitized user input to logs is not a vulnerability.
 13. SSRF vulnerabilities that only control the path. SSRF is only a concern if it can control the host or protocol.
@@ -320,16 +305,8 @@ Respond with EXACTLY this JSON structure (no markdown, no code blocks):
             Tuple of (success, formatted_content, error_message)
         """
         try:
-            # Check if REPO_PATH is set and use it as base path
-            repo_path = os.environ.get('REPO_PATH')
-            if repo_path:
-                # Convert file_path to Path and check if it's absolute
-                path = Path(file_path)
-                if not path.is_absolute():
-                    # Make it relative to REPO_PATH
-                    path = Path(repo_path) / file_path
-            else:
-                path = Path(file_path)
+            # The path comes from the model, so keep it inside the repository
+            path = resolve_in_repo(Path(os.environ.get('REPO_PATH') or Path.cwd()), file_path)
             
             if not path.exists():
                 return False, "", f"File not found: {path}"

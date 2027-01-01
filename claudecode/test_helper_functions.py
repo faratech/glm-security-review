@@ -106,7 +106,7 @@ class TestHelperFunctions:
         
         with patch.dict(os.environ, {
             'ENABLE_CLAUDE_FILTERING': 'true',
-            'ANTHROPIC_API_KEY': 'test-key-123'
+            'ZAI_API_KEY': 'test-key-123'
         }):
             result = initialize_findings_filter()
             

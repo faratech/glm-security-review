@@ -192,14 +192,14 @@ index 8901234..5678901 100644
                 'GITHUB_REPOSITORY': 'company/app',
                 'PR_NUMBER': '456',
                 'GITHUB_TOKEN': 'test-token',
-                'ANTHROPIC_API_KEY': 'test-api-key',
+                'ZAI_API_KEY': 'test-api-key',
                 'ENABLE_CLAUDE_FILTERING': 'false'  # Use simple filter
             }):
                 with pytest.raises(SystemExit) as exc_info:
                     main()
                 
-                # Should exit with 1 due to HIGH severity findings
-                assert exc_info.value.code == 1
+                # Findings are advisory unless FAIL_ON_SEVERITY says otherwise
+                assert exc_info.value.code == 0
         
         # Verify API calls
         assert mock_get.call_count == 3
@@ -261,7 +261,7 @@ index 8901234..5678901 100644
         
         mock_run.side_effect = [
             Mock(returncode=0, stdout='claude version 1.0.0', stderr=''),
-            Mock(returncode=0, stdout=json.dumps({"findings": claude_findings}), stderr='')
+            Mock(returncode=0, stdout=json.dumps({"result": json.dumps({"findings": claude_findings})}), stderr='')
         ]
         
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -271,7 +271,7 @@ index 8901234..5678901 100644
                 'GITHUB_REPOSITORY': 'company/app',
                 'PR_NUMBER': '789',
                 'GITHUB_TOKEN': 'test-token',
-                'ANTHROPIC_API_KEY': 'test-api-key',
+                'ZAI_API_KEY': 'test-api-key',
                 'ENABLE_CLAUDE_FILTERING': 'false'  # Use simple filter to avoid isinstance issues
             }):
                 with pytest.raises(SystemExit) as exc_info:
@@ -337,7 +337,7 @@ index 8901234..5678901 100644
         # Claude finds no issues
         mock_run.side_effect = [
             Mock(returncode=0, stdout='claude version 1.0.0', stderr=''),
-            Mock(returncode=0, stdout='{"findings": [], "analysis_summary": {"review_completed": true}}', stderr='')
+            Mock(returncode=0, stdout=json.dumps({"result": '{"findings": [], "analysis_summary": {"review_completed": true}}'}), stderr='')
         ]
         
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -349,7 +349,7 @@ index 8901234..5678901 100644
                 'GITHUB_REPOSITORY': 'company/app',
                 'PR_NUMBER': '999',
                 'GITHUB_TOKEN': 'test-token',
-                'ANTHROPIC_API_KEY': 'test-api-key'
+                'ZAI_API_KEY': 'test-api-key'
             }):
                 with patch('sys.stdout', open(output_file, 'w')):
                     with pytest.raises(SystemExit) as exc_info:
@@ -404,9 +404,6 @@ class TestWorkflowEdgeCases:
             'changed_files': 500
         }
         
-        files_response = Mock()
-        files_response.json.return_value = large_files
-        
         # Create massive diff
         diff_parts = []
         for i in range(500):
@@ -422,12 +419,13 @@ index 0000000..1234567
         diff_response = Mock()
         diff_response.text = '\n'.join(diff_parts)
         
-        mock_get.side_effect = [pr_response, files_response, diff_response]
+        pages = [Mock(**{'json.return_value': large_files[i:i + 100]}) for i in range(0, 600, 100)]
+        mock_get.side_effect = [pr_response, *pages, diff_response]
         
         # Claude handles it gracefully
         mock_run.side_effect = [
             Mock(returncode=0, stdout='claude version 1.0.0', stderr=''),
-            Mock(returncode=0, stdout='{"findings": []}', stderr='')
+            Mock(returncode=0, stdout=json.dumps({"result": '{"findings": []}'}), stderr='')
         ]
         
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -437,7 +435,7 @@ index 0000000..1234567
                 'GITHUB_REPOSITORY': 'company/app',
                 'PR_NUMBER': '1000',
                 'GITHUB_TOKEN': 'test-token',
-                'ANTHROPIC_API_KEY': 'test-api-key'
+                'ZAI_API_KEY': 'test-api-key'
             }):
                 # Should handle large PR without crashing
                 with pytest.raises(SystemExit) as exc_info:
@@ -506,7 +504,7 @@ index 1234567..8901234 100644
         
         mock_run.side_effect = [
             Mock(returncode=0, stdout='claude version 1.0.0', stderr=''),
-            Mock(returncode=0, stdout='{"findings": []}', stderr='')
+            Mock(returncode=0, stdout=json.dumps({"result": '{"findings": []}'}), stderr='')
         ]
         
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -516,7 +514,7 @@ index 1234567..8901234 100644
                 'GITHUB_REPOSITORY': 'company/app',
                 'PR_NUMBER': '2000',
                 'GITHUB_TOKEN': 'test-token',
-                'ANTHROPIC_API_KEY': 'test-api-key'
+                'ZAI_API_KEY': 'test-api-key'
             }):
                 # Should handle binary files gracefully
                 with pytest.raises(SystemExit) as exc_info:

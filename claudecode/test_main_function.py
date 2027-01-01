@@ -116,7 +116,7 @@ class TestMainFunction:
             'PR_NUMBER': '123',
             'GITHUB_TOKEN': 'test-token',
             'ENABLE_CLAUDE_FILTERING': 'true',
-            'ANTHROPIC_API_KEY': 'test-api-key'
+            'ZAI_API_KEY': 'test-api-key'
         }):
             with pytest.raises(SystemExit):
                 main()
@@ -358,7 +358,7 @@ class TestMainFunction:
             with pytest.raises(SystemExit) as exc_info:
                 main()
             
-            assert exc_info.value.code == 1  # High severity finding, exit 1
+            assert exc_info.value.code == 0  # Findings are advisory by default
             
             captured = capsys.readouterr()
             output = json.loads(captured.out)
@@ -484,7 +484,7 @@ class TestMainFunction:
                 with pytest.raises(SystemExit) as exc_info:
                     main()
                 
-                assert exc_info.value.code == 1  # Has HIGH findings
+                assert exc_info.value.code == 0  # Findings are advisory by default
                 
                 captured = capsys.readouterr()
                 output = json.loads(captured.out)

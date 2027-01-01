@@ -113,7 +113,7 @@ class TestEvaluationEngine:
     
     def test_engine_initialization(self):
         """Test engine initialization with API key."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             engine = EvaluationEngine()
             
             assert engine.work_dir == os.path.expanduser("~/code/audit")
@@ -122,12 +122,12 @@ class TestEvaluationEngine:
     def test_engine_initialization_no_api_key(self):
         """Test engine initialization without API key."""
         with patch.dict(os.environ, {}, clear=True):
-            with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+            with pytest.raises(ValueError, match="ZAI_API_KEY"):
                 EvaluationEngine()
     
     def test_get_eval_branch_name(self):
         """Test branch name generation."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             engine = EvaluationEngine()
             
             case = EvalCase("owner/repo", 123)
@@ -140,7 +140,7 @@ class TestEvaluationEngine:
     @patch('subprocess.run')
     def test_clean_worktrees(self, mock_run, mock_exists):
         """Test worktree cleanup."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             # Mock git auth token call in __init__
             mock_run.side_effect = [
                 Mock(returncode=1, stdout=""),  # gh auth token (fails, no token)
@@ -162,7 +162,7 @@ class TestEvaluationEngine:
     @patch('os.path.exists')
     def test_setup_repository_clone(self, mock_exists, mock_run):
         """Test repository setup with cloning."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             mock_exists.return_value = False  # Repository doesn't exist
             mock_run.side_effect = [
                 Mock(returncode=1, stdout=""),  # gh auth token (fails, no token)
@@ -184,7 +184,7 @@ class TestEvaluationEngine:
     @patch('os.path.exists')
     def test_setup_repository_existing(self, mock_exists, mock_run):
         """Test repository setup with existing repository."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             # First call checks base_repo_path, second checks repo_path inside _clean_worktrees
             mock_exists.side_effect = [True, True]
             mock_run.side_effect = [
@@ -207,7 +207,7 @@ class TestEvaluationEngine:
     @patch('subprocess.run')
     def test_run_sast_audit_success(self, mock_run):
         """Test successful SAST audit run."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             # Mock gh auth token call first, then the audit
             mock_run.side_effect = [
                 Mock(returncode=1, stdout=""),  # gh auth token (fails, no token)
@@ -231,7 +231,7 @@ class TestEvaluationEngine:
     @patch('subprocess.run')
     def test_run_sast_audit_failure(self, mock_run):
         """Test failed SAST audit run."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             mock_run.side_effect = [
                 Mock(returncode=1, stdout=""),  # gh auth token (fails, no token)
                 Mock(returncode=1, stdout="", stderr="Error running audit")  # SAST audit fails
@@ -251,7 +251,7 @@ class TestEvaluationEngine:
     @patch.object(EvaluationEngine, '_cleanup_worktree')
     def test_run_evaluation_success(self, mock_cleanup, mock_audit, mock_setup):
         """Test successful evaluation run."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             engine = EvaluationEngine()
             
             mock_setup.return_value = (True, "/worktree/path", "")
@@ -276,7 +276,7 @@ class TestEvaluationEngine:
     @patch.object(EvaluationEngine, '_setup_repository')
     def test_run_evaluation_setup_failure(self, mock_setup):
         """Test evaluation with repository setup failure."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             engine = EvaluationEngine()
             
             mock_setup.return_value = (False, "", "Clone failed")
@@ -295,7 +295,7 @@ class TestHelperFunctions:
     @patch.object(EvaluationEngine, 'run_evaluation')
     def test_run_single_evaluation(self, mock_run):
         """Test run_single_evaluation helper."""
-        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
+        with patch.dict(os.environ, {'ZAI_API_KEY': 'test-key'}):
             mock_result = Mock(spec=EvalResult)
             mock_run.return_value = mock_result
             
