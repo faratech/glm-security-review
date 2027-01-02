@@ -115,7 +115,7 @@ def set_up(slug, branch, workflow, key, author, enable_actions, disabled, save):
     if not gh_json('api', f'repos/{slug}/actions/permissions')['enabled']:
         if not enable_actions:
             return None
-    else:
+    elif not disabled:  # otherwise an earlier attempt stopped partway, so finish it
         enable_actions = False
     gh('secret', 'set', 'ZAI_API_KEY', '--repo', slug, stdin=key)
     try:

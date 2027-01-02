@@ -99,8 +99,9 @@ def test_existing_workflow_is_not_overwritten(monkeypatch):
     assert [w[0] for w in fake.writes()] == ['secret']
 
 
+@pytest.mark.parametrize('turned_on_meanwhile', [False, True])
 @pytest.mark.parametrize('fails_at', ['/workflows/2/disable', 'enabled=true'])
-def test_disabled_workflows_are_remembered_when_setup_fails_partway(monkeypatch, tmp_path, fails_at):
+def test_interrupted_setup_is_finished_by_the_retry(monkeypatch, tmp_path, fails_at, turned_on_meanwhile):
     """The retry sees them as already off, so only the state file knows they were ours."""
     flows = {1: 'active', 2: 'active', 3: 'disabled_manually'}
     failures = [fails_at]
@@ -114,7 +115,7 @@ def test_disabled_workflows_are_remembered_when_setup_fails_partway(monkeypatch,
         if args[0] == 'repo':
             return json.dumps([repo(visibility='PRIVATE', defaultBranchRef={'name': 'main'})])
         if args[-1].endswith('/actions/permissions'):
-            return json.dumps({'enabled': False})
+            return json.dumps({'enabled': turned_on_meanwhile and not failures})
         if args[-1].endswith('/disable'):
             flows[int(args[-1].split('/')[-2])] = 'disabled_manually'
         if '/actions/workflows?' in args[-1]:
