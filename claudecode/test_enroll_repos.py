@@ -27,7 +27,7 @@ def test_which_repos_are_set_up(extra, reason):
 
 
 def test_done_and_excluded_repos_are_left_alone():
-    assert enroll.skip_reason(repo(), {'id-app': 'app'}, set())
+    assert enroll.skip_reason(repo(), {'id-app': {'name': 'app'}}, set())
     assert enroll.skip_reason(repo(), {}, {'app'})
 
 
@@ -67,7 +67,7 @@ class FakeGh:
 def set_up(monkeypatch, fake, enable=False):
     monkeypatch.setattr(enroll, 'gh', fake)
     disabled = []
-    return enroll.set_up('me/app', 'main', 'wf', 'the-key', {'name': 'me', 'email': 'e'}, enable, disabled), disabled
+    return enroll.set_up('me/app', 'main', 'wf', 'the-key', {'name': 'me', 'email': 'e'}, enable, disabled, lambda: None), disabled
 
 
 def test_actions_off_changes_nothing_unless_asked(monkeypatch):
@@ -97,3 +97,39 @@ def test_existing_workflow_is_not_overwritten(monkeypatch):
     fake = FakeGh(has_workflow=True)
     assert 'kept' in set_up(monkeypatch, fake)[0]
     assert [w[0] for w in fake.writes()] == ['secret']
+
+
+@pytest.mark.parametrize('turned_on_meanwhile', [False, True])
+@pytest.mark.parametrize('fails_at', ['/workflows/2/disable', 'enabled=true'])
+def test_interrupted_setup_is_finished_by_the_retry(monkeypatch, tmp_path, fails_at, turned_on_meanwhile):
+    """The retry sees them as already off, so only the state file knows they were ours."""
+    flows = {1: 'active', 2: 'active', 3: 'disabled_manually'}
+    failures = [fails_at]
+
+    def gh(*args, stdin=None):
+        if failures and args[-1].endswith(failures[0]):
+            failures.clear()
+            raise enroll.GhError('HTTP 502')
+        if args[:2] == ('api', 'user'):
+            return json.dumps({'login': 'me', 'id': 1})
+        if args[0] == 'repo':
+            return json.dumps([repo(visibility='PRIVATE', defaultBranchRef={'name': 'main'})])
+        if args[-1].endswith('/actions/permissions'):
+            return json.dumps({'enabled': turned_on_meanwhile and not failures})
+        if args[-1].endswith('/disable'):
+            flows[int(args[-1].split('/')[-2])] = 'disabled_manually'
+        if '/actions/workflows?' in args[-1]:
+            return json.dumps({'workflows': [{'id': i, 'state': s, 'path': f'.github/workflows/{i}.yml'} for i, s in flows.items()]})
+        return '{}'
+
+    monkeypatch.setattr(enroll, 'gh', gh)
+    monkeypatch.setattr(enroll, 'STATE', tmp_path / 'state/enrolled.json')
+    monkeypatch.setattr(enroll, 'CONFIG', tmp_path)
+    monkeypatch.setenv('ZAI_API_KEY', 'k')
+    monkeypatch.setattr('sys.argv', ['enroll', '--apply', '--enable-actions', '--sha', SHA])
+    assert enroll.main() == 1
+    assert json.loads(enroll.STATE.read_text())['id-app']['unfinished']
+    assert enroll.main() == 0
+    assert json.loads(enroll.STATE.read_text())['id-app'] == {
+        'name': 'app', 'disabled_workflows': ['.github/workflows/1.yml', '.github/workflows/2.yml']}
+    assert set(flows.values()) == {'disabled_manually'}

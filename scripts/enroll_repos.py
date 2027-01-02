@@ -64,7 +64,7 @@ def read_names(path):
 
 def skip_reason(repo, enrolled, excluded):
     """Why a repository from `gh repo list` needs no setup, or None."""
-    if repo['id'] in enrolled:
+    if repo['id'] in enrolled and not enrolled[repo['id']].get('unfinished'):
         return 'already set up'
     if repo['name'] in excluded:
         return 'excluded'
@@ -90,20 +90,32 @@ def render_workflow(visibility, name, branch, sha):
     return text
 
 
-def disable_other_workflows(slug, disabled):
-    """Turn off every workflow but ours, adding each path to `disabled` as it goes."""
+def save_state(enrolled):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    partial = STATE.with_suffix('.tmp')
+    partial.write_text(json.dumps(enrolled, indent=1, sort_keys=True))
+    partial.replace(STATE)
+
+
+def disable_other_workflows(slug, disabled, save):
+    """Turn off every workflow but ours.
+
+    Each path is added to `disabled` and saved first. Once it's off, a retry can't tell that we did it.
+    """
     for flow in gh_json('api', f'repos/{slug}/actions/workflows?per_page=100')['workflows']:
         # GitHub's own dynamic workflows, such as Dependabot's, have no file and run regardless
         if flow['state'] == 'active' and flow['path'] != WORKFLOW and flow['path'].startswith('.github/'):
+            if flow['path'] not in disabled:
+                disabled.append(flow['path'])
+                save()
             gh('api', '-X', 'PUT', f"repos/{slug}/actions/workflows/{flow['id']}/disable")
-            disabled.append(flow['path'])
 
 
-def set_up(slug, branch, workflow, key, author, enable_actions, disabled):
+def set_up(slug, branch, workflow, key, author, enable_actions, disabled, save):
     if not gh_json('api', f'repos/{slug}/actions/permissions')['enabled']:
         if not enable_actions:
             return None
-    else:
+    elif not disabled:  # otherwise an earlier attempt stopped partway, so finish it
         enable_actions = False
     gh('secret', 'set', 'ZAI_API_KEY', '--repo', slug, stdin=key)
     try:
@@ -121,7 +133,7 @@ def set_up(slug, branch, workflow, key, author, enable_actions, disabled):
         gh('api', '-X', 'PUT', f'repos/{slug}/contents/{WORKFLOW}', '--input', '-', stdin=json.dumps(body))
         result = 'added'
     if enable_actions:  # last, so nothing runs before the setup is complete
-        disable_other_workflows(slug, disabled)
+        disable_other_workflows(slug, disabled, save)
         gh('api', '-X', 'PUT', f'repos/{slug}/actions/permissions', '-F', 'enabled=true')
         result += f', Actions turned on, {len(disabled)} other workflow(s) disabled'
     return result
@@ -156,21 +168,26 @@ def main():
         if not args.apply:
             print(f'{name}: would be set up on {branch}')
             continue
-        disabled = []
+        # Carries over what an earlier, unfinished attempt disabled
+        disabled = list(enrolled.get(repo['id'], {}).get('disabled_workflows', []))
+
+        def save(**extra):
+            enrolled[repo['id']] = {'name': name, 'disabled_workflows': disabled, **extra}
+            save_state(enrolled)
+
         try:
             workflow = render_workflow(repo['visibility'], name, branch, sha)
-            result = set_up(f"{user['login']}/{name}", branch, workflow, key, author, args.enable_actions, disabled)
+            result = set_up(f"{user['login']}/{name}", branch, workflow, key, author,
+                            args.enable_actions, disabled, lambda: save(unfinished=True))
         except (GhError, subprocess.TimeoutExpired) as error:
             failed = True
             result = f'FAILED: {error}'
             if disabled:
-                result += f'\n  already disabled: {", ".join(disabled)}'
+                result += f'\n  disabled so far: {", ".join(disabled)}'
         else:
             if result is None:
                 continue  # Actions is off. Say nothing, since scheduled runs would repeat it every time.
-            enrolled[repo['id']] = {'name': name, 'disabled_workflows': disabled}
-            STATE.parent.mkdir(parents=True, exist_ok=True)
-            STATE.write_text(json.dumps(enrolled, indent=1, sort_keys=True))
+            save()
         print(f'{name}: {result}', flush=True)
     return 1 if failed else 0
 
